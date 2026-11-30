@@ -1,0 +1,162 @@
+[
+  {
+    "content": "Trình bày nguyên lý hoạt động của hàng đợi FIFO.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Hàng đợi",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Giải thích cách hàng đợi xử lý phần tử theo nguyên tắc vào trước ra trước.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Hàng đợi",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Viết thuật toán thêm một phần tử vào cuối hàng đợi và xóa phần tử ở đầu hàng đợi.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Hàng đợi",
+    "clo": "CLO3",
+    "bloom": "APPLY",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "So sánh hàng đợi FIFO với ngăn xếp LIFO về thứ tự thêm và lấy phần tử.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Hàng đợi",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Mô tả cách duyệt cây nhị phân theo thứ tự trước, giữa và sau.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Cây nhị phân",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Trình bày các bước duyệt preorder, inorder và postorder trên cây nhị phân.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Cây nhị phân",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Viết hàm đệ quy tính chiều cao của cây nhị phân.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Cây nhị phân",
+    "clo": "CLO3",
+    "bloom": "APPLY",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Phân biệt cây nhị phân tìm kiếm với cây nhị phân hoàn chỉnh.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Cây nhị phân",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Nêu nguyên lý tìm kiếm nhị phân trên một mảng đã được sắp xếp.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Tìm kiếm và sắp xếp",
+    "clo": "CLO1",
+    "bloom": "REMEMBER",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Giải thích vì sao tìm kiếm nhị phân yêu cầu dữ liệu đầu vào phải được sắp xếp.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Tìm kiếm và sắp xếp",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Viết thuật toán tìm kiếm nhị phân và xác định độ phức tạp thời gian của thuật toán.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Tìm kiếm và sắp xếp",
+    "clo": "CLO3",
+    "bloom": "APPLY",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "So sánh độ phức tạp trung bình của tìm kiếm tuyến tính và tìm kiếm nhị phân.",
+    "subject": "Cấu trúc dữ liệu",
+    "chapter": "Tìm kiếm và sắp xếp",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Giải thích khóa chính và vai trò của khóa chính trong bảng cơ sở dữ liệu.",
+    "subject": "Cơ sở dữ liệu",
+    "chapter": "Mô hình quan hệ",
+    "clo": "CLO1",
+    "bloom": "UNDERSTAND",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Khóa chính dùng để làm gì và cần thỏa mãn những tính chất nào trong một bảng?",
+    "subject": "Cơ sở dữ liệu",
+    "chapter": "Mô hình quan hệ",
+    "clo": "CLO1",
+    "bloom": "UNDERSTAND",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Phân biệt khóa chính với khóa ngoại bằng một ví dụ cụ thể.",
+    "subject": "Cơ sở dữ liệu",
+    "chapter": "Mô hình quan hệ",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Viết câu lệnh SQL lấy danh sách sinh viên thuộc lớp có mã CTK45.",
+    "subject": "Cơ sở dữ liệu",
+    "chapter": "Truy vấn SQL",
+    "clo": "CLO3",
+    "bloom": "APPLY",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Viết truy vấn SQL đếm số sinh viên trong từng lớp.",
+    "subject": "Cơ sở dữ liệu",
+    "chapter": "Truy vấn SQL",
+    "clo": "CLO3",
+    "bloom": "APPLY",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Giải thích sự khác nhau giữa mệnh đề WHERE và HAVING trong SQL.",
+    "subject": "Cơ sở dữ liệu",
+    "chapter": "Truy vấn SQL",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "MEDIUM"
+  },
+  {
+    "content": "Nêu định nghĩa hàm số liên tục tại một điểm.",
+    "subject": "Toán cao cấp",
+    "chapter": "Giới hạn và liên tục",
+    "clo": "CLO1",
+    "bloom": "REMEMBER",
+    "difficulty": "EASY"
+  },
+  {
+    "content": "Trình bày điều kiện để hàm số liên tục tại điểm x bằng a.",
+    "subject": "Toán cao cấp",
+    "chapter": "Giới hạn và liên tục",
+    "clo": "CLO2",
+    "bloom": "UNDERSTAND",
+    "difficulty": "MEDIUM"
+  }
+]
