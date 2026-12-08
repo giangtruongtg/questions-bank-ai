@@ -1,0 +1,12 @@
+.git
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/.env
+*.zip
+ai-python
+backend-java
+docs
+presentation
+.presentation-build
