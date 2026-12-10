@@ -1,4 +1,15 @@
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
 .git
+.env
+.env.*
+README.md
+.gitignore
+docker-compose*.yml
+changes.txt
+update_bloom.mjs
 **/.venv
 **/venv
 **/__pycache__
