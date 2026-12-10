@@ -16,3 +16,8 @@ node_modules/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Temporary local analysis or generated helpers
+changes.txt
+update_bloom.mjs
+.offline-markdown-preview/

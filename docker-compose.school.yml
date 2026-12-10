@@ -1,0 +1,42 @@
+# Triển khai tại trường: API kết nối tới PostgreSQL do trường quản lý.
+# Cấu hình DATABASE_URL trong file .env ở thư mục gốc trước khi chạy.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in root .env}
+      MODEL_NAME: ${MODEL_NAME:-bkai-foundation-models/vietnamese-bi-encoder}
+      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-0.82}
+      TOP_K: ${TOP_K:-10}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5500}
+      HF_HOME: /model-cache
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - model_cache:/model-cache
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:5500:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  model_cache:

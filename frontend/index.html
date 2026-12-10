@@ -1,22 +1,252 @@
 <!doctype html>
 <html lang="vi">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Question Bank</title><link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <header class="topbar"><div><span class="brand-mark">Q</span><strong>Question Bank AI</strong></div><span id="api-status" class="status">Đang kết nối…</span></header>
-  <main>
-    <section class="hero"><div><p class="eyebrow">NGÂN HÀNG CÂU HỎI THÔNG MINH</p><h1>Quản lý câu hỏi<br><em>bằng ngữ nghĩa</em></h1><p>Kiểm tra trùng lặp khi nhập và tìm câu hỏi theo ý nghĩa, có lọc theo metadata học thuật.</p></div><div class="hero-stat"><strong id="total-count">0</strong><span>câu hỏi trong ngân hàng</span></div></section>
-    <nav class="tabs"><button class="tab active" data-panel="add-panel">Thêm câu hỏi</button><button class="tab" data-panel="search-panel">Tìm kiếm ngữ nghĩa</button><button class="tab" data-panel="bank-panel">Ngân hàng câu hỏi</button></nav>
-    <section id="add-panel" class="panel active"><div class="panel-heading"><div><p class="eyebrow">QUẢN LÝ DỮ LIỆU</p><h2>Thêm câu hỏi mới</h2></div><span class="step">01 / 03</span></div>
-      <form id="question-form"><label class="full">Nội dung câu hỏi<textarea name="content" required minlength="5" maxlength="20000" placeholder="Nhập câu hỏi cần lưu…"></textarea></label>
-        <div class="fields"><label>Môn học<input name="subject" required maxlength="120" placeholder="Ví dụ: Cấu trúc dữ liệu"></label><label>Chương<input name="chapter" required maxlength="200" placeholder="Ví dụ: Cây nhị phân"></label><label>Chuẩn đầu ra (CLO)<input name="clo" required maxlength="120" placeholder="Ví dụ: CLO2"></label><label>Mức Bloom<select name="bloom"><option value="REMEMBER">Nhận biết</option><option value="UNDERSTAND">Thông hiểu</option><option value="APPLY">Vận dụng</option></select></label><label>Độ khó<select name="difficulty"><option value="EASY">Dễ</option><option value="MEDIUM" selected>Trung bình</option><option value="HARD">Khó</option></select></label></div>
-        <div id="duplicate-warning" class="notice hidden"></div><div class="form-footer"><span>Các trường metadata được gán thủ công.</span><button class="primary" type="submit">Kiểm tra & lưu câu hỏi <b>→</b></button></div>
-      </form><div id="add-message" class="message"></div>
-    </section>
-    <section id="search-panel" class="panel"><div class="panel-heading"><div><p class="eyebrow">SEMANTIC RETRIEVAL</p><h2>Tìm theo ý nghĩa</h2><p class="muted">STS hiển thị độ tương đồng; thứ hạng STR kết hợp tương đồng với Bloom và CLO.</p></div></div><form id="search-form"><label class="full">Câu hỏi hoặc cụm từ<input name="query" required minlength="2" placeholder="Mô tả điều bạn muốn tìm…"></label><div class="fields filters"><label>Môn học (không bắt buộc)<input name="subject" placeholder="Tất cả môn"></label><label>Chương<input name="chapter" placeholder="Tất cả chương"></label><label>CLO<input name="clo" placeholder="Tất cả CLO"></label><label>Bloom<select name="bloom"><option value="">Tất cả mức</option><option value="REMEMBER">Nhận biết</option><option value="UNDERSTAND">Thông hiểu</option><option value="APPLY">Vận dụng</option></select></label><label>Độ khó<select name="difficulty"><option value="">Mọi độ khó</option><option value="EASY">Dễ</option><option value="MEDIUM">Trung bình</option><option value="HARD">Khó</option></select></label></div><button class="primary">Tìm câu hỏi <b>→</b></button></form><div id="search-results" class="results"></div></section>
-    <section id="bank-panel" class="panel"><div class="panel-heading"><div><p class="eyebrow">QUESTION BANK</p><h2>Các câu hỏi gần đây</h2></div><button id="refresh-bank" class="secondary">Làm mới</button></div><div id="bank-list" class="results"></div></section>
-    <footer>AI Question Bank <span>•</span> STS + STR • PostgreSQL + pgvector</footer>
-  </main><script src="app.js"></script>
-</body></html>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Question Bank</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <span class="brand-mark">Q</span>
+        <strong>Question Bank AI</strong>
+      </div>
+      <span id="api-status" class="status">Đang kết nối…</span>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">NGÂN HÀNG CÂU HỎI THÔNG MINH</p>
+          <h1>Quản lý câu hỏi<br><em>bằng ngữ nghĩa</em></h1>
+          <p>
+            Kiểm tra trùng lặp khi nhập và tìm câu hỏi theo ý nghĩa, có lọc
+            theo metadata học thuật.
+          </p>
+        </div>
+        <div class="hero-stat">
+          <strong id="total-count">0</strong>
+          <span>câu hỏi trong ngân hàng</span>
+        </div>
+      </section>
+
+      <nav class="tabs">
+        <button class="tab active" data-panel="add-panel">Thêm câu hỏi</button>
+        <button class="tab" data-panel="search-panel">Tìm kiếm ngữ nghĩa</button>
+        <button class="tab" data-panel="bank-panel">Ngân hàng câu hỏi</button>
+      </nav>
+
+      <section id="add-panel" class="panel active">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">QUẢN LÝ DỮ LIỆU</p>
+            <h2>Thêm câu hỏi mới</h2>
+          </div>
+        </div>
+
+        <section class="subject-step">
+          <h3>Chọn hoặc thêm môn học</h3>
+          <div class="fields">
+            <label>Môn đã có
+              <select id="subject-select"><option value="">Chọn môn học…</option></select>
+            </label>
+            <button id="use-subject" class="secondary" type="button">Dùng môn này</button>
+          </div>
+          <details>
+            <summary>Thêm môn học mới</summary>
+            <form id="subject-form">
+              <div class="fields">
+                <label>Mã môn học <span class="required-mark">*</span><input name="code" required minlength="2" maxlength="20" pattern="[A-Za-z0-9_-]+" placeholder="Ví dụ: DSA"></label>
+                <label>Tên môn học <span class="required-mark">*</span><input name="name" required minlength="2" maxlength="160" placeholder="Ví dụ: Cấu trúc dữ liệu và giải thuật"></label>
+              </div>
+              <button class="primary" type="submit">Tạo và chọn môn</button>
+            </form>
+          </details>
+          <p id="subject-message" class="message"></p>
+        </section>
+
+        <div id="question-editor" class="hidden">
+          <div class="selected-subject">
+            <h3>Nhập câu hỏi cho <span id="selected-subject-name"></span></h3>
+            <button id="change-subject" class="secondary" type="button">Đổi môn</button>
+          </div>
+        <details class="import-details">
+          <summary>Nhập nhiều câu hỏi từ Excel</summary>
+          <p class="muted">Chọn file theo mẫu. Hệ thống đọc sheet CauHoi, kiểm tra dữ liệu và gợi ý câu gần nghĩa trước khi lưu.</p>
+          <div class="import-controls">
+            <input id="question-import-file" type="file" accept=".xlsx">
+            <button id="preview-question-import" class="secondary" type="button">Kiểm tra file</button>
+          </div>
+          <div id="import-message" class="message" aria-live="polite"></div>
+          <section id="import-review" class="import-review hidden" aria-live="polite">
+            <div id="import-summary" class="import-summary"></div>
+            <div id="import-rows" class="import-rows"></div>
+            <button id="commit-question-import" class="primary" type="button">Lưu các câu đã chọn</button>
+          </section>
+        </details>
+        <div class="question-entry-layout">
+        <form id="question-form" class="question-entry-form">
+          <input type="hidden" name="subject">
+          <fieldset class="question-block">
+            <legend>Nội dung câu hỏi <span class="required-mark">*</span></legend>
+            <label class="field-label">Loại câu hỏi
+              <select name="question_type" id="question-type" class="control">
+                <option value="MULTIPLE_CHOICE">Trắc nghiệm (4 lựa chọn)</option>
+                <option value="ESSAY">Tự luận</option>
+              </select>
+            </label>
+            <label class="full field-label">
+              <span>Câu hỏi <span class="required-mark">*</span></span>
+            <textarea
+              name="content"
+              required
+              minlength="5"
+              maxlength="20000"
+              placeholder="Nhập nội dung câu hỏi…"
+            ></textarea>
+            </label>
+            <span class="character-count" id="content-count">0 / 20.000</span>
+            <div id="multiple-choice-fields" class="choice-list">
+              <p class="field-label">Các lựa chọn <span class="required-mark">*</span> · chọn nút tròn bên cạnh đáp án đúng</p>
+              <label class="choice-row"><input type="radio" name="correct_option" value="A" required><span>A</span><textarea name="option_a" required maxlength="5000" placeholder="Nhập lựa chọn A…"></textarea></label>
+              <label class="choice-row"><input type="radio" name="correct_option" value="B"><span>B</span><textarea name="option_b" required maxlength="5000" placeholder="Nhập lựa chọn B…"></textarea></label>
+              <label class="choice-row"><input type="radio" name="correct_option" value="C"><span>C</span><textarea name="option_c" required maxlength="5000" placeholder="Nhập lựa chọn C…"></textarea></label>
+              <label class="choice-row"><input type="radio" name="correct_option" value="D"><span>D</span><textarea name="option_d" required maxlength="5000" placeholder="Nhập lựa chọn D…"></textarea></label>
+            </div>
+            <label id="essay-answer-field" class="full field-label hidden"><span>Đáp án tham khảo <span class="required-mark">*</span></span>
+              <textarea name="answer" maxlength="20000" placeholder="Nhập đáp án hoặc lời giải ngắn…"></textarea>
+            </label>
+          </fieldset>
+          <fieldset class="question-block classification-block">
+            <legend>Phân loại <span class="optional-mark">có thể bổ sung sau</span></legend>
+            <div class="fields">
+              <label class="field-label">Chương
+                <input name="chapter" list="chapter-options" maxlength="200" placeholder="Chọn hoặc nhập chương…">
+                <datalist id="chapter-options"></datalist>
+              </label>
+              <label class="field-label">CLO
+                <input name="clo" list="clo-options" maxlength="120" placeholder="Chọn hoặc nhập CLO…">
+                <datalist id="clo-options"></datalist>
+              </label>
+              <label class="field-label">Mức Bloom
+                <select name="bloom" class="control">
+                  <option value="">Chưa phân loại</option>
+                  <option value="REMEMBER">Nhận biết</option>
+                  <option value="UNDERSTAND">Thông hiểu</option>
+                  <option value="APPLY">Vận dụng</option>
+                  <option value="APPLY_HIGH">Vận dụng cao</option>
+                </select>
+              </label>
+              <label class="field-label">Độ khó
+                <select name="difficulty" class="control">
+                  <option value="">Chưa phân loại</option>
+                  <option value="EASY">Dễ</option>
+                  <option value="MEDIUM">Trung bình</option>
+                  <option value="HARD">Khó</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
+          <div class="form-footer sticky-actions">
+            <button id="save-question" class="primary" type="submit">Lưu câu hỏi</button>
+            <button id="save-add-question" class="primary" type="button">Lưu và thêm câu tiếp</button>
+          </div>
+        </form>
+        <aside class="ai-panel">
+          <div class="ai-panel-heading"><span>AI REVIEW</span><h3>Câu gần nghĩa</h3></div>
+          <p class="muted">So sánh nội dung câu hỏi trong cùng môn. Lựa chọn và đáp án không làm thay đổi điểm STS.</p>
+          <div id="duplicate-warning" class="notice hidden" aria-live="polite"></div>
+          <div id="add-message" class="message" aria-live="polite"></div>
+        </aside>
+        </div>
+        </div>
+      </section>
+
+      <section id="search-panel" class="panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">SEMANTIC RETRIEVAL</p>
+            <h2>Tìm theo ý nghĩa</h2>
+            <p class="muted">
+              STS hiển thị độ tương đồng; thứ hạng STR kết hợp tương đồng với
+              Bloom và CLO.
+            </p>
+          </div>
+        </div>
+
+        <form id="search-form">
+          <label class="full">
+            Câu hỏi hoặc cụm từ
+            <input
+              name="query"
+              required
+              minlength="2"
+              maxlength="20000"
+              placeholder="Mô tả điều bạn muốn tìm…"
+            >
+          </label>
+          <div class="fields filters">
+            <label>
+              Môn học (không bắt buộc)
+              <select name="subject" id="search-subject"><option value="">Tất cả môn</option></select>
+            </label>
+            <label>
+              Chương
+              <input name="chapter" list="search-chapter-options" maxlength="200" placeholder="Tất cả chương">
+              <datalist id="search-chapter-options"></datalist>
+            </label>
+            <label>
+              CLO
+              <input name="clo" list="search-clo-options" maxlength="120" placeholder="Tất cả CLO">
+              <datalist id="search-clo-options"></datalist>
+            </label>
+            <label>
+              Bloom
+              <select name="bloom">
+                <option value="">Tất cả mức</option>
+                <option value="REMEMBER">Nhận biết</option>
+                <option value="UNDERSTAND">Thông hiểu</option>
+                <option value="APPLY">Vận dụng</option>
+                <option value="APPLY_HIGH">Vận dụng cao</option>
+              </select>
+            </label>
+            <label>
+              Độ khó
+              <select name="difficulty">
+                <option value="">Mọi độ khó</option>
+                <option value="EASY">Dễ</option>
+                <option value="MEDIUM">Trung bình</option>
+                <option value="HARD">Khó</option>
+              </select>
+            </label>
+          </div>
+          <button class="primary" type="submit">Tìm câu hỏi <b>→</b></button>
+        </form>
+        <div id="search-results" class="results"></div>
+      </section>
+
+      <section id="bank-panel" class="panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">QUESTION BANK</p>
+            <h2>Các câu hỏi gần đây</h2>
+          </div>
+          <button id="refresh-bank" class="secondary" type="button">Làm mới</button>
+        </div>
+        <div id="bank-list" class="results"></div>
+      </section>
+
+      <footer>AI Question Bank <span>•</span> STS + STR • PostgreSQL + pgvector</footer>
+    </main>
+    <dialog id="duplicate-dialog" class="duplicate-dialog" aria-labelledby="duplicate-dialog-title">
+      <div class="dialog-heading"><span class="dialog-icon">!</span><div><h2 id="duplicate-dialog-title">Có câu hỏi rất gần nghĩa</h2><p>Kiểm tra các câu bên dưới trước khi quyết định lưu câu mới.</p></div></div>
+      <div id="duplicate-dialog-results" class="dialog-results"></div>
+      <div class="dialog-actions">
+        <button id="cancel-duplicate-save" class="secondary" type="button">Không lưu</button>
+        <button id="confirm-duplicate-save" class="primary" type="button">Vẫn lưu câu hỏi</button>
+      </div>
+    </dialog>
+    <script src="app.js"></script>
+  </body>
+</html>
