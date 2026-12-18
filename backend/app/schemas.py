@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -135,7 +135,7 @@ class SearchRequest(BaseModel):
     clo: str | None = Field(default=None, max_length=120)
     bloom: Bloom | None = None
     difficulty: Difficulty | None = None
-    limit: int = Field(default=10, ge=1, le=50)
+    limit: int = Field(default=20, ge=1, le=20)
 
     @field_validator("query", mode="before")
     @classmethod
@@ -179,8 +179,13 @@ class DuplicateOut(BaseModel):
 
 
 class ExamBatchCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     subject: str = Field(min_length=1, max_length=120)
     academic_year: str = Field(min_length=4, max_length=20)
+    session_id: str | None = Field(default=None, max_length=36)
+    exam_date: date | None = None
+    shift_label: str | None = Field(default=None, max_length=40)
 
     mcq_count: int = Field(default=40, ge=1, le=100)
     mcq_bloom: dict[Bloom, int] = Field(
@@ -213,6 +218,13 @@ class ExamBatchCreate(BaseModel):
     duration_minutes: int = Field(default=90, ge=10, le=300)
     total_points: float = Field(default=10, gt=0, le=100)
 
+    @field_validator("session_id", "shift_label", mode="before")
+    @classmethod
+    def strip_optional_batch_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
     @field_validator(
         "mcq_bloom",
         "mcq_difficulty",
@@ -238,3 +250,171 @@ class ExamBatchCreate(BaseModel):
         if self.overlap_limit_mcq >= self.mcq_count:
             raise ValueError("Số câu trùng tối đa phải nhỏ hơn số câu trắc nghiệm.")
         return self
+
+
+class ExamCellLock(BaseModel):
+    chapter: str = Field(min_length=1, max_length=200)
+    bloom: Bloom
+    difficulty: Difficulty
+    count: int = Field(ge=0, le=100)
+
+    @field_validator("chapter", mode="before")
+    @classmethod
+    def normalize_chapter(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value
+
+
+class ExamMatrixProposeRequest(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    question_type: QuestionType
+    total: int = Field(ge=1, le=200)
+    exam_total: int | None = Field(default=None, ge=1, le=220)
+    chapters: dict[str, int] | None = None
+    bloom: dict[Bloom, int] | None = None
+    difficulty: dict[Difficulty, int] | None = None
+    locks: list[ExamCellLock] = Field(default_factory=list)
+    planned_variants: int = Field(default=1, ge=1, le=200)
+    overlap_limit: int = Field(default=5, ge=0, le=200)
+
+    @model_validator(mode="after")
+    def validate_quotas(self) -> "ExamMatrixProposeRequest":
+        if self.exam_total is not None and self.exam_total < self.total:
+            raise ValueError("exam_total không thể nhỏ hơn total của loại câu này.")
+        for name in ("chapters", "bloom", "difficulty"):
+            quota = getattr(self, name)
+            if quota is not None and (
+                any(value < 0 for value in quota.values())
+                or sum(quota.values()) != self.total
+            ):
+                raise ValueError(f"Phân bổ {name} phải không âm và có tổng bằng total.")
+        if self.chapters is not None:
+            normalized_chapters = [" ".join(chapter.split()).casefold() for chapter in self.chapters]
+            if len(normalized_chapters) != len(set(normalized_chapters)):
+                raise ValueError("Danh sách phân bổ chương có tên bị lặp sau khi chuẩn hóa.")
+        lock_keys = [
+            (" ".join(lock.chapter.split()).casefold(), lock.bloom, lock.difficulty)
+            for lock in self.locks
+        ]
+        if len(lock_keys) != len(set(lock_keys)):
+            raise ValueError("Danh sách ô khóa có ô bị lặp.")
+        return self
+
+
+class ExamSessionCreate(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=160)
+    academic_year: str = Field(min_length=4, max_length=20)
+    starts_on: date
+
+
+class ExamQuestionCell(BaseModel):
+    chapter: str = Field(min_length=1, max_length=200)
+    bloom: Bloom
+    difficulty: Difficulty
+    count: int = Field(ge=0, le=200)
+
+    @field_validator("chapter", mode="before")
+    @classmethod
+    def normalize_chapter(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value
+
+
+class ExamQuestionPlan(BaseModel):
+    count: int = Field(ge=0, le=200)
+    cells: list[ExamQuestionCell] = Field(max_length=200)
+
+    @model_validator(mode="after")
+    def validate_cells(self) -> "ExamQuestionPlan":
+        if sum(cell.count for cell in self.cells) != self.count:
+            raise ValueError("Tổng số câu trong các ô phải bằng count.")
+        keys = [(" ".join(cell.chapter.split()).casefold(), cell.bloom, cell.difficulty) for cell in self.cells]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Ma trận có ô bị lặp.")
+        for cell in self.cells:
+            if " ".join(cell.chapter.split()) == "*" and any(
+                " ".join(other.chapter.split()) != "*"
+                and other.bloom == cell.bloom
+                and other.difficulty == cell.difficulty
+                for other in self.cells
+            ):
+                raise ValueError("Không thể trộn ô gộp tất cả chương với ô chương riêng cùng Bloom/độ khó.")
+        return self
+
+
+class ExamBatchV2Create(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str = Field(min_length=1, max_length=120)
+    academic_year: str = Field(min_length=4, max_length=20)
+    session_id: str | None = Field(default=None, max_length=36)
+    exam_date: date | None = None
+    shift_label: str | None = Field(default=None, max_length=40)
+    duration_minutes: int = Field(default=90, ge=10, le=300)
+    total_points: float = Field(default=10, gt=0, le=100)
+    overlap_limit: int = Field(default=5, ge=0, le=200)
+    planned_variants: int = Field(default=1, ge=1, le=200)
+    mcq: ExamQuestionPlan
+    essay: ExamQuestionPlan = Field(default_factory=lambda: ExamQuestionPlan(count=0, cells=[]))
+
+    @field_validator("session_id", "shift_label", mode="before")
+    @classmethod
+    def strip_optional_batch_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+
+class HardUnlockRequest(BaseModel):
+    confirm_subject: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=10, max_length=2000)
+    performed_by: str = Field(min_length=2, max_length=120)
+
+    @field_validator("confirm_subject", "reason", "performed_by", mode="before")
+    @classmethod
+    def strip_unlock_values(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class ExamReleaseRequest(BaseModel):
+    released_by: str = Field(min_length=2, max_length=120)
+
+    @field_validator("released_by", mode="before")
+    @classmethod
+    def strip_released_by(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class ExamPolicyOut(BaseModel):
+    total: int
+    min_difference_ratio: float
+    max_shared_total: int
+    overlap_lookback_sessions: int
+    hard_cooldown_sessions: int | None
+    essay_overlap_limit: int
+
+
+class ExamSessionOut(BaseModel):
+    id: str
+    subject: str
+    name: str
+    academic_year: str
+    starts_on: date
+
+
+class ExamMatrixCellOut(BaseModel):
+    chapter: str
+    bloom: str
+    difficulty: str
+    count: int
+    capacity: int
+    max_variants_estimate: int
+    locked: bool
+
+
+class ExamMatrixProposeOut(BaseModel):
+    feasible: bool
+    status: str
+    total: int
+    cells: list[ExamMatrixCellOut]
+    excluded_unclassified: int
+    shortages: list[dict]

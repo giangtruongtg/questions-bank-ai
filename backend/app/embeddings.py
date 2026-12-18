@@ -27,25 +27,36 @@ def _text_chunks(text: str, model: SentenceTransformer) -> tuple[list[str], list
         raise ValueError("The embedding model has no room for input tokens.")
 
     overlap = min(CHUNK_OVERLAP_TOKENS, chunk_size // 8)
-    step = max(1, chunk_size - overlap)
     chunks: list[str] = []
     lengths: list[int] = []
-
-    for start in range(0, len(token_ids), step):
+    start = 0
+    while start < len(token_ids):
         chunk_ids = token_ids[start : start + chunk_size]
-        chunks.append(
-            tokenizer.decode(
+        chunk_text = tokenizer.decode(
+            chunk_ids,
+            skip_special_tokens=True,
+            clean_up_tokenization_spaces=False,
+        )
+        # Decode/re-encode can shift token boundaries. Keep shrinking until
+        # the exact text passed to SentenceTransformer fits its model window.
+        while len(tokenizer.encode(chunk_text, add_special_tokens=False)) > chunk_size and len(chunk_ids) > 1:
+            chunk_ids = chunk_ids[:-1]
+            chunk_text = tokenizer.decode(
                 chunk_ids,
                 skip_special_tokens=True,
                 clean_up_tokenization_spaces=False,
             )
-        )
-        lengths.append(len(chunk_ids))
+        if start and len(chunk_ids) <= overlap:
+            break
+        chunks.append(chunk_text)
+        # Count overlap tokens only in the first chunk that contains them.
+        lengths.append(max(1, len(chunk_ids) - (overlap if start else 0)))
+        start += max(1, len(chunk_ids) - overlap)
 
     return chunks, lengths
 
 
-def embed_many(cleaned_texts: list[str]) -> list[list[float]]:
+def embed_many_with_chunks(cleaned_texts: list[str]) -> list[list[tuple[list[float], int]]]:
     try:
         model = _model()
         groups = [_text_chunks(text, model) for text in cleaned_texts]
@@ -53,24 +64,46 @@ def embed_many(cleaned_texts: list[str]) -> list[list[float]]:
         if not flattened:
             return []
         vectors = model.encode(flattened, normalize_embeddings=True)
-        result: list[list[float]] = []
+        result: list[list[tuple[list[float], int]]] = []
         offset = 0
         for _, lengths in groups:
             group_vectors = vectors[offset : offset + len(lengths)]
             offset += len(lengths)
-            total_tokens = sum(lengths)
-            combined = [0.0] * len(group_vectors[0])
-            for vector, token_count in zip(group_vectors, lengths):
-                for index, value in enumerate(vector):
-                    combined[index] += float(value) * token_count
-            combined = [value / total_tokens for value in combined]
-            magnitude = sqrt(sum(value * value for value in combined))
-            if magnitude == 0:
-                raise ValueError("The embedding model returned an empty vector.")
-            result.append([value / magnitude for value in combined])
+            result.append([
+                ([float(value) for value in vector], token_count)
+                for vector, token_count in zip(group_vectors, lengths)
+            ])
         return result
     except Exception as exc:
         raise EmbeddingUnavailableError() from exc
+
+
+def _centroid(chunks: list[tuple[list[float], int]]) -> list[float]:
+    total_tokens = sum(length for _, length in chunks)
+    combined = [0.0] * len(chunks[0][0])
+    for vector, token_count in chunks:
+        for index, value in enumerate(vector):
+            combined[index] += value * token_count
+    combined = [value / total_tokens for value in combined]
+    magnitude = sqrt(sum(value * value for value in combined))
+    if magnitude == 0:
+        raise ValueError("The embedding model returned an empty vector.")
+    return [value / magnitude for value in combined]
+
+
+def embed_many_full(cleaned_texts: list[str]) -> list[tuple[list[float], list[tuple[list[float], int]]]]:
+    return [
+        (_centroid(chunks), chunks)
+        for chunks in embed_many_with_chunks(cleaned_texts)
+    ]
+
+
+def embed_many(cleaned_texts: list[str]) -> list[list[float]]:
+    return [centroid for centroid, _chunks in embed_many_full(cleaned_texts)]
+
+
+def embed_with_chunks(cleaned_text: str) -> tuple[list[float], list[tuple[list[float], int]]]:
+    return embed_many_full([cleaned_text])[0]
 
 
 def embed(cleaned_text: str) -> list[float]:

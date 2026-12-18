@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import uuid4
 
 from pgvector.sqlalchemy import VECTOR
@@ -71,6 +71,8 @@ class Question(Base):
     based_on_id: Mapped[int | None] = mapped_column(
         ForeignKey("questions.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    clone_group_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     options: Mapped[list["QuestionOption"]] = relationship(
         back_populates="question",
         cascade="all, delete-orphan",
@@ -103,6 +105,29 @@ class QuestionOption(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     is_correct: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     question: Mapped[Question] = relationship(back_populates="options")
+
+
+class QuestionEmbeddingChunk(Base):
+    __tablename__ = "question_embedding_chunks"
+    __table_args__ = (
+        UniqueConstraint("question_id", "chunk_index", name="uq_question_embedding_chunk"),
+        Index("ix_question_embedding_chunks_question_id", "question_id"),
+        Index(
+            "ix_question_embedding_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    question_id: Mapped[int] = mapped_column(
+        ForeignKey("questions.id", ondelete="CASCADE"), nullable=False
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    token_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(VECTOR(768), nullable=False)
+    model_name: Mapped[str] = mapped_column(String(200), nullable=False)
 
 
 class DuplicateCheck(Base):
@@ -142,6 +167,18 @@ class ExamBatch(Base):
     blueprint: Mapped[dict] = mapped_column(JSON, nullable=False)
     overlap_limit_mcq: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     random_seed: Mapped[str] = mapped_column(String(64), nullable=False)
+    session_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey(
+            "exam_sessions.id",
+            ondelete="RESTRICT",
+            name="fk_exam_batches_session_id",
+        ),
+        nullable=True,
+        index=True,
+    )
+    exam_date: Mapped[date | None] = mapped_column(nullable=True)
+    shift_label: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    policy: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -153,6 +190,7 @@ class ExamVariant(Base):
     __tablename__ = "exam_variants"
     __table_args__ = (
         UniqueConstraint("batch_id", "code", name="uq_exam_variant_batch_code"),
+        CheckConstraint("status IN ('DRAFT','RELEASED','DISCARDED')", name="ck_exam_variant_status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -165,8 +203,67 @@ class ExamVariant(Base):
     code: Mapped[str] = mapped_column(String(40), nullable=False)
     # Snapshot preserves the exact question and answer version used in this exam.
     question_snapshot: Mapped[list] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="DRAFT", server_default="DRAFT")
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    generation_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
+    )
+
+
+class ExamSession(Base):
+    __tablename__ = "exam_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    subject: Mapped[str] = mapped_column(
+        String(120), ForeignKey("subjects.code", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    academic_year: Mapped[str] = mapped_column(String(20), nullable=False)
+    starts_on: Mapped[date] = mapped_column(nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ExamVariantQuestion(Base):
+    __tablename__ = "exam_variant_questions"
+    __table_args__ = (
+        UniqueConstraint("variant_id", "number", name="uq_exam_variant_question_number"),
+        UniqueConstraint("variant_id", "overlap_key", name="uq_exam_variant_question_overlap"),
+        Index("ix_exam_variant_questions_overlap_key", "overlap_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    variant_id: Mapped[int] = mapped_column(
+        ForeignKey("exam_variants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    question_id: Mapped[int | None] = mapped_column(
+        ForeignKey("questions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    question_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    chapter: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    bloom: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    difficulty: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    overlap_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class QuestionBankUnlock(Base):
+    __tablename__ = "question_bank_unlocks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    subject: Mapped[str] = mapped_column(
+        String(120), ForeignKey("subjects.code", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="HARD", server_default="HARD")
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    performed_by: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )

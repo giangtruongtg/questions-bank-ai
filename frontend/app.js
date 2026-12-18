@@ -27,8 +27,11 @@ const questionEditor = document.getElementById('question-editor');
 
 let currentImportPreview = null;
 let activeExamBatchId = null;
+let proposedExamMatrix = null;
+let proposedExamSignature = null;
 let bankPage = 1;
 const BANK_PAGE_SIZE = 50;
+const SEARCH_LIMIT = 20;
 
 async function apiRequest(path, { timeoutMs = 15000, ...options } = {}) {
   const controller = new AbortController();
@@ -49,7 +52,29 @@ async function apiRequest(path, { timeoutMs = 15000, ...options } = {}) {
       const errorMessage = body.error?.message || body.detail;
       const validationDetails = body.error?.details || [];
       const detailMessage = validationDetails
-        .map((item) => `${item.field}: ${item.message}`)
+        .map((item) => {
+          if (item.field) return `${item.field}: ${item.message || ''}`;
+          if (item.cell) {
+            const cell = item.cell;
+            const blockedLabels = {
+              same_shift: 'đã dùng/giữ chỗ trong ca này',
+              same_session: 'đã dùng/giữ chỗ trong đợt này',
+              cooldown: 'đang trong thời gian chờ',
+            };
+            const blocked = Object.entries(item.blocked || {})
+              .map(([reason, count]) => count ? `${count} ${blockedLabels[reason] || reason}` : '')
+              .filter(Boolean)
+              .join(', ');
+            const stock = item.in_bank === undefined ? '' : item.stored_questions === item.in_bank
+              ? `; kho có ${item.in_bank} câu độc lập`
+              : `; kho có ${item.stored_questions} câu (${item.in_bank} câu độc lập sau khi gộp bản trùng)`;
+            const blockText = blocked ? `; bị chặn: ${blocked}` : '';
+            return `${cell.chapter || ''} – ${cell.bloom || ''} – ${cell.difficulty || ''}: cần ${item.needed ?? '?'}, dùng được ${item.available ?? '?'}${stock}${blockText}`;
+          }
+          if (item.dimension) return `${item.dimension} ${item.key}: cần ${item.needed}, có ${item.available}`;
+          return item.message || '';
+        })
+        .filter(Boolean)
         .join('; ');
 
       throw new Error(
@@ -747,14 +772,24 @@ searchForm.addEventListener('submit', async (event) => {
     });
 
     results.innerHTML = '<div class="empty">Đang tìm kiếm…</div>';
+    document.getElementById('print-search-results').disabled = true;
     const questions = await apiRequest('/search', {
       method: 'POST',
-      body: JSON.stringify({ ...formData, limit: 10 }),
+      body: JSON.stringify({ ...formData, limit: SEARCH_LIMIT }),
     });
 
+    const activeFilters = ['subject', 'chapter', 'clo', 'bloom', 'difficulty']
+      .filter((key) => formData[key])
+      .map((key) => `${key}: ${formData[key]}`);
     results.innerHTML = questions.length
-      ? questions.map((question) => questionCard(question)).join('')
+      ? `<div class="search-print-heading">
+          <h3>Danh sách câu hỏi gần nghĩa</h3>
+          <p><strong>Từ khóa:</strong> ${escapeHtml(formData.query)}</p>
+          <p><strong>Bộ lọc:</strong> ${activeFilters.length ? escapeHtml(activeFilters.join(' · ')) : 'Không có'}</p>
+          <p>${questions.length} câu gần nghĩa nhất</p>
+        </div>${questions.map((question) => questionCard(question)).join('')}`
       : '<div class="empty">Không tìm thấy câu hỏi phù hợp.</div>';
+    document.getElementById('print-search-results').disabled = questions.length === 0;
   } catch (error) {
     results.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
   } finally {
@@ -763,10 +798,290 @@ searchForm.addEventListener('submit', async (event) => {
   }
 });
 
+document.getElementById('print-search-results').addEventListener('click', () => printView('search', 'search-results'));
+
+function printView(target, source) {
+  document.body.dataset.printTarget = target;
+  document.body.dataset.printSource = source;
+  window.print();
+}
+
+function variantOutputMarkup(variant, lifecycle = false, history = false) {
+  const questions = variant.student_questions || [];
+  const mcqCount = questions.filter((question) => question.question_type === 'MULTIPLE_CHOICE').length;
+  const essayCount = questions.filter((question) => question.question_type === 'ESSAY').length;
+  const questionsByNumber = new Map(questions.map((question) => [question.number, question]));
+  const answers = variant.answer_key || [];
+  const mcqAnswers = answers.filter((item) => questionsByNumber.get(item.number)?.question_type === 'MULTIPLE_CHOICE');
+  const essayAnswers = answers.filter((item) => questionsByNumber.get(item.number)?.question_type === 'ESSAY');
+  const examDate = variant.exam_date
+    ? new Date(`${variant.exam_date}T00:00:00`).toLocaleDateString('vi-VN')
+    : 'Chưa chọn ngày';
+  const statusLabel = historyStatusLabel(variant.status);
+  return `
+    ${history ? `
+      <div class="history-detail-top">
+        <div>
+          <p class="eyebrow">${escapeHtml(variant.subject)}${variant.subject_code ? ` · ${escapeHtml(variant.subject_code)}` : ''}</p>
+          <h2>Đề mã ${escapeHtml(variant.code)}</h2>
+          <p>${escapeHtml(variant.session_name || 'Chưa gắn đợt thi')} · Năm học ${escapeHtml(variant.academic_year)}</p>
+        </div>
+        <span class="history-status-badge">${escapeHtml(statusLabel)}</span>
+      </div>
+      <div class="history-detail-meta">
+        <div><span>NGÀY THI</span><strong>${escapeHtml(examDate)}${variant.shift_label ? ` · ${escapeHtml(variant.shift_label)}` : ''}</strong></div>
+        <div><span>THỜI LƯỢNG</span><strong>${escapeHtml(variant.duration_minutes || '—')} phút</strong></div>
+        <div><span>CẤU TRÚC</span><strong>${mcqCount ? `${mcqCount} TN` : ''}${mcqCount && essayCount ? ' · ' : ''}${essayCount ? `${essayCount} TL` : ''}</strong></div>
+      </div>` : ''}
+    <div class="exam-paper" data-print-section="paper">
+      <div class="exam-paper-heading">
+        <strong>ĐỀ THI ${escapeHtml(variant.subject)}</strong>
+        <span>Năm học ${escapeHtml(variant.academic_year)} · Mã đề ${escapeHtml(variant.code)}</span>
+        ${variant.session_name ? `<span>Đợt: ${escapeHtml(variant.session_name)}</span>` : ''}
+        ${variant.exam_date ? `<span>Ngày thi: ${escapeHtml(variant.exam_date)}${variant.shift_label ? ` · ${escapeHtml(variant.shift_label)}` : ''}</span>` : ''}
+        ${variant.created_at ? `<span>Đã tạo: ${escapeHtml(new Date(variant.created_at).toLocaleString('vi-VN'))}</span>` : ''}
+        <span>Thời gian: ${escapeHtml(variant.duration_minutes)} phút · Tổng điểm: ${escapeHtml(variant.total_points)}</span>
+        <span>${mcqCount ? `${mcqCount} câu trắc nghiệm` : ''}${mcqCount && essayCount ? ' · ' : ''}${essayCount ? `${essayCount} câu tự luận` : ''}</span>
+      </div>
+      ${history ? '<div class="history-question-list" aria-label="Danh sách câu hỏi trong đề">' : ''}
+      ${questions.map((question) => `
+        <article class="exam-question">
+          <strong>Câu ${question.number}.</strong> ${escapeHtml(question.content)}
+          ${(question.options || []).map((option) => `
+            <div class="exam-option">${escapeHtml(option.label)}. ${escapeHtml(option.content)}</div>
+          `).join('')}
+        </article>
+      `).join('')}
+      ${history ? '</div>' : ''}
+    </div>
+    <section class="exam-answer-key hidden" data-print-section="answers">
+      <div class="exam-paper-heading">
+        <strong>ĐÁP ÁN MÃ ĐỀ ${escapeHtml(variant.code)}</strong>
+        <span>${escapeHtml(variant.subject)}${variant.subject_code ? ` (${escapeHtml(variant.subject_code)})` : ''} · Năm học ${escapeHtml(variant.academic_year)}</span>
+        ${variant.session_name ? `<span>Đợt: ${escapeHtml(variant.session_name)}${variant.session_starts_on ? ` · bắt đầu ${escapeHtml(variant.session_starts_on)}` : ''}</span>` : ''}
+        ${variant.exam_date ? `<span>Ngày thi: ${escapeHtml(variant.exam_date)}${variant.shift_label ? ` · ${escapeHtml(variant.shift_label)}` : ''}</span>` : ''}
+      </div>
+      ${mcqAnswers.length ? `
+        <h3>Trắc nghiệm</h3>
+        <div class="answer-grid">${mcqAnswers.map((item) => `
+          <div class="answer-cell"><strong>${item.number}.</strong> ${escapeHtml(item.answer || '')}</div>
+        `).join('')}</div>` : ''}
+      ${essayAnswers.length ? `
+        <h3>Đáp án / gợi ý tự luận</h3>
+        ${essayAnswers.map((item) => `
+          <article class="essay-answer-item"><strong>Câu ${item.number}.</strong><div>${escapeHtml(item.answer || 'Chưa có đáp án tham khảo.')}</div></article>
+        `).join('')}` : ''}
+      ${!answers.length ? '<p>Không có dữ liệu đáp án trong bản lưu này.</p>' : ''}
+    </section>
+    <div class="exam-output-actions no-print">
+      <button class="secondary is-active" type="button" data-view="paper" aria-pressed="true">Nội dung đề</button>
+      <button class="secondary" type="button" data-view="answers" aria-pressed="false">Đáp án</button>
+      <button class="secondary" type="button" data-print="paper">In đề / Lưu PDF</button>
+      <button class="secondary" type="button" data-print="answers">In đáp án / Lưu PDF</button>
+    </div>
+    <p class="variant-management-summary no-print">Trạng thái: ${escapeHtml(statusLabel)}${variant.released_by ? ` · Phát hành bởi ${escapeHtml(variant.released_by)}` : ''}${variant.released_at ? ` · ${escapeHtml(new Date(variant.released_at).toLocaleString('vi-VN'))}` : ''}</p>
+    ${lifecycle ? `
+      <div class="exam-lifecycle no-print">
+        <p id="variant-status">Trạng thái: ${escapeHtml(variant.status || 'DRAFT')}</p>
+        <label>Người phát hành
+          <input id="exam-released-by" maxlength="120" autocomplete="name" placeholder="Tên người phát hành">
+        </label>
+        <button class="primary" type="button" id="release-exam-variant" data-variant-id="${escapeHtml(variant.variant_id)}">Phát hành</button>
+        <button class="secondary" type="button" id="discard-exam-variant" data-variant-id="${escapeHtml(variant.variant_id)}">Hủy bản nháp</button>
+      </div>` : ''}
+  `;
+}
+
+function connectPrintButtons(container) {
+  container.querySelectorAll('[data-print]').forEach((button) => {
+    button.addEventListener('click', () => printView(button.dataset.print, container.id));
+  });
+  container.querySelectorAll('[data-view]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const showAnswers = button.dataset.view === 'answers';
+      container.querySelector('[data-print-section="paper"]')?.classList.toggle('hidden', showAnswers);
+      container.querySelector('[data-print-section="answers"]')?.classList.toggle('hidden', !showAnswers);
+      container.querySelectorAll('[data-view]').forEach((viewButton) => {
+        const active = viewButton === button;
+        viewButton.classList.toggle('is-active', active);
+        viewButton.setAttribute('aria-pressed', String(active));
+      });
+    });
+  });
+}
+
+let examHistoryBatches = [];
+let selectedHistoryVariantId = null;
+let examHistoryFiltersInitialized = false;
+
+function historyStatusLabel(status) {
+  return ({ RELEASED: 'Đã phát hành', DRAFT: 'Bản nháp', DISCARDED: 'Đã hủy' })[status] || status || 'Không rõ';
+}
+
+function setHistoryFilterOptions(select, values, allLabel) {
+  const previous = select.value;
+  select.innerHTML = `<option value="">${escapeHtml(allLabel)}</option>${values.map((value) =>
+    `<option value="${escapeHtml(value.value)}">${escapeHtml(value.label)}</option>`
+  ).join('')}`;
+  if (values.some((value) => value.value === previous)) select.value = previous;
+}
+
+function updateExamHistoryFilters() {
+  const subjects = new Map();
+  const years = new Set();
+  const sessions = new Map();
+  examHistoryBatches.forEach((batch) => {
+    subjects.set(batch.subject, batch.subject_name || batch.subject);
+    years.add(batch.academic_year);
+    const key = `${batch.subject}|${batch.academic_year}|${batch.session_id || batch.session_name || '__none__'}`;
+    sessions.set(key, {
+      value: key,
+      label: `${batch.subject_name || batch.subject} · ${batch.academic_year} · ${batch.session_name || 'Chưa gắn đợt thi'}`,
+    });
+  });
+  setHistoryFilterOptions(document.getElementById('history-subject-filter'),
+    [...subjects].map(([value, label]) => ({ value, label })), 'Tất cả môn');
+  setHistoryFilterOptions(document.getElementById('history-year-filter'),
+    [...years].sort((a, b) => String(b).localeCompare(String(a))).map((value) => ({ value, label: value })), 'Tất cả năm');
+  setHistoryFilterOptions(document.getElementById('history-session-filter'), [...sessions.values()], 'Tất cả đợt');
+  if (!examHistoryFiltersInitialized && subjects.size) {
+    document.getElementById('history-subject-filter').value = subjects.keys().next().value;
+    examHistoryFiltersInitialized = true;
+  }
+}
+
+function renderExamHistory() {
+  const host = document.getElementById('exam-history-tree');
+  const subjectFilter = document.getElementById('history-subject-filter').value;
+  const yearFilter = document.getElementById('history-year-filter').value;
+  const sessionFilter = document.getElementById('history-session-filter').value;
+  const query = document.getElementById('history-search-filter').value.trim().toLocaleLowerCase('vi');
+  const filtered = examHistoryBatches.map((batch) => ({
+    ...batch,
+    variants: batch.variants.filter((variant) => {
+      const haystack = [variant.code, variant.status, batch.shift_label, batch.session_name,
+        batch.academic_year, batch.exam_date, batch.subject_name, batch.subject].filter(Boolean).join(' ').toLocaleLowerCase('vi');
+      return !query || haystack.includes(query);
+    }),
+  })).filter((batch) => {
+    const key = `${batch.subject}|${batch.academic_year}|${batch.session_id || batch.session_name || '__none__'}`;
+    return (!subjectFilter || batch.subject === subjectFilter)
+      && (!yearFilter || batch.academic_year === yearFilter)
+      && (!sessionFilter || key === sessionFilter)
+      && (batch.variants.length || (!query && !batch.variants.length));
+  });
+  const variantCount = filtered.reduce((total, batch) => total + batch.variants.length, 0);
+  document.getElementById('history-result-count').textContent = `${variantCount} mã đề · ${filtered.length} lần tạo`;
+  document.getElementById('exam-history-summary').innerHTML = filtered.length
+    ? `<strong>${variantCount}</strong> mã đề được tìm thấy <span>· Năm học được đặt trước đợt thi để phân biệt các kỳ lặp lại.</span>`
+    : 'Không tìm thấy mã đề phù hợp với bộ lọc.';
+  if (!filtered.length) {
+    host.innerHTML = `<div class="empty">${examHistoryBatches.length ? 'Thử đổi bộ lọc hoặc từ khóa tìm kiếm.' : 'Chưa có mã đề nào được lưu.'}</div>`;
+    return;
+  }
+
+  const subjects = new Map();
+  filtered.forEach((batch) => {
+    if (!subjects.has(batch.subject)) subjects.set(batch.subject, { name: batch.subject_name, batches: [] });
+    subjects.get(batch.subject).batches.push(batch);
+  });
+  host.innerHTML = [...subjects.entries()].map(([subjectCode, subject]) => {
+    const years = new Map();
+    subject.batches.forEach((batch) => {
+      if (!years.has(batch.academic_year)) years.set(batch.academic_year, []);
+      years.get(batch.academic_year).push(batch);
+    });
+    return `<details class="history-subject" open>
+      <summary>${escapeHtml(subject.name)} <span>${escapeHtml(subjectCode)}</span></summary>
+      ${[...years.entries()].sort(([a], [b]) => String(b).localeCompare(String(a))).map(([year, yearBatches]) => {
+        const sessions = new Map();
+        yearBatches.forEach((batch) => {
+          const sessionKey = `${batch.session_id || batch.session_name || '__none__'}|${batch.exam_date || ''}`;
+          if (!sessions.has(sessionKey)) sessions.set(sessionKey, { name: batch.session_name || 'Chưa gắn đợt thi', date: batch.exam_date, batches: [] });
+          sessions.get(sessionKey).batches.push(batch);
+        });
+        return `<details class="history-year" open>
+          <summary><span class="history-node-icon">▦</span>Năm học ${escapeHtml(year)} <span>${yearBatches.reduce((sum, item) => sum + item.variants.length, 0)} mã</span></summary>
+          ${[...sessions.values()].map((session) => `
+            <details class="history-session" open>
+              <summary><span class="history-node-icon">◷</span>${escapeHtml(session.name)} <span>${session.date ? escapeHtml(new Date(`${session.date}T00:00:00`).toLocaleDateString('vi-VN')) : 'Chưa có ngày thi'}</span></summary>
+              ${session.batches.map((batch) => `
+                <div class="history-batch">
+                  <div class="history-batch-heading"><strong>Lần tạo</strong><span>${escapeHtml(new Date(batch.created_at).toLocaleString('vi-VN'))}${batch.shift_label ? ` · ${escapeHtml(batch.shift_label)}` : ''}</span></div>
+                  ${batch.variants.length ? `<div class="history-code-list">${batch.variants.map((variant) => `
+                    <button class="history-variant${Number(variant.variant_id) === Number(selectedHistoryVariantId) ? ' is-selected' : ''}" type="button" data-variant-id="${variant.variant_id}" aria-pressed="${Number(variant.variant_id) === Number(selectedHistoryVariantId)}">
+                      <strong>${escapeHtml(variant.code)}</strong><span>${variant.question_count} câu · ${escapeHtml(historyStatusLabel(variant.status))}</span>
+                    </button>
+                  `).join('')}</div>` : '<p class="muted">Lần tạo này chưa sinh được mã đề.</p>'}
+                </div>
+              `).join('')}
+            </details>`).join('')}
+        </details>`;
+      }).join('')}
+    </details>`;
+  }).join('');
+}
+
+async function refreshExamHistory() {
+  const host = document.getElementById('exam-history-tree');
+  host.innerHTML = '<div class="empty">Đang tải lịch sử mã đề…</div>';
+  try {
+    examHistoryBatches = await apiRequest('/exams/history');
+    updateExamHistoryFilters();
+    const variants = examHistoryBatches.flatMap((batch) => batch.variants || []);
+    const selected = variants.find((variant) => Number(variant.variant_id) === Number(selectedHistoryVariantId)) || variants[0];
+    if (selected) {
+      selectedHistoryVariantId = Number(selected.variant_id);
+      renderExamHistory();
+      await showExamHistoryVariant(selected.variant_id, false);
+    } else {
+      selectedHistoryVariantId = null;
+      document.getElementById('exam-history-detail').classList.add('hidden');
+      document.querySelector('.history-layout').classList.remove('has-detail');
+      renderExamHistory();
+    }
+  } catch (error) {
+    host.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+async function showExamHistoryVariant(variantId, scrollToDetail = true) {
+  selectedHistoryVariantId = Number(variantId);
+  renderExamHistory();
+  const detail = document.getElementById('exam-history-detail');
+  document.querySelector('.history-layout').classList.add('has-detail');
+  detail.classList.remove('hidden');
+  detail.innerHTML = '<div class="empty">Đang tải mã đề…</div>';
+  try {
+    const variant = await apiRequest(`/exams/variants/${encodeURIComponent(variantId)}?include_answer_key=true`);
+    detail.innerHTML = variantOutputMarkup(variant, false, true);
+    connectPrintButtons(detail);
+    if (scrollToDetail) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (error) {
+    detail.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+document.getElementById('refresh-exam-history').addEventListener('click', refreshExamHistory);
+['history-subject-filter', 'history-year-filter', 'history-session-filter'].forEach((id) => {
+  document.getElementById(id).addEventListener('change', renderExamHistory);
+});
+document.getElementById('history-search-filter').addEventListener('input', renderExamHistory);
+document.getElementById('exam-history-tree').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-variant-id]');
+  if (button) showExamHistoryVariant(button.dataset.variantId);
+});
+
+window.addEventListener('afterprint', () => {
+  delete document.body.dataset.printTarget;
+  delete document.body.dataset.printSource;
+});
+
 document.getElementById('refresh-bank')
   .addEventListener('click', refreshQuestionBank);
 
-// Chuyển tab giữa các panel.
+// Chuyển mục điều hướng giữa các panel.
+document.body.dataset.activePanel = document.querySelector('.panel.active')?.id || 'add-panel';
 document.querySelectorAll('.tab').forEach((button) => {
   button.addEventListener('click', () => {
     document.querySelectorAll('.tab, .panel').forEach((element) => {
@@ -775,8 +1090,10 @@ document.querySelectorAll('.tab').forEach((button) => {
 
     button.classList.add('active');
     document.getElementById(button.dataset.panel).classList.add('active');
+    document.body.dataset.activePanel = button.dataset.panel;
 
     if (button.dataset.panel === 'bank-panel') refreshQuestionBank();
+    if (button.dataset.panel === 'exam-history-panel') refreshExamHistory();
   });
 });
 
@@ -802,53 +1119,390 @@ function updateExamMatrixStatus(countId, bloomIds, difficultyIds, statusId) {
   status.classList.toggle('is-invalid', !valid);
 }
 
+function selectedExamType(type) {
+  const mode = document.getElementById('exam-question-mode').value;
+  return mode === 'both' || mode === type;
+}
+
+function updateExamQuestionMode() {
+  const mcq = selectedExamType('mcq');
+  const essay = selectedExamType('essay');
+  document.getElementById('exam-mcq-count-wrap').classList.toggle('hidden', !mcq);
+  document.getElementById('exam-mcq-matrix-section').classList.toggle('hidden', !mcq);
+  document.getElementById('exam-essay-count-wrap').classList.toggle('hidden', !essay);
+  document.getElementById('exam-essay-matrix-section').classList.toggle('hidden', !essay);
+  document.getElementById('exam-overlap-wrap').classList.toggle('hidden', !mcq);
+  document.querySelectorAll('#exam-chapter-quotas input[data-question-type]').forEach((input) => {
+    input.classList.toggle('hidden', input.dataset.questionType === 'MULTIPLE_CHOICE' ? !mcq : !essay);
+  });
+  updateExamMatrixStatus('exam-mcq-count',
+    ['exam-mcq-remember', 'exam-mcq-understand', 'exam-mcq-apply', 'exam-mcq-apply-high'],
+    ['exam-mcq-easy', 'exam-mcq-medium', 'exam-mcq-hard'], 'exam-mcq-matrix-status');
+  updateExamMatrixStatus('exam-essay-count',
+    ['exam-essay-understand', 'exam-essay-apply', 'exam-essay-apply-high'],
+    ['exam-essay-easy', 'exam-essay-medium', 'exam-essay-hard'], 'exam-essay-matrix-status');
+}
+
+document.getElementById('exam-question-mode').addEventListener('change', () => {
+  proposedExamMatrix = null;
+  proposedExamSignature = null;
+  document.getElementById('exam-proposed-matrix').replaceChildren();
+  document.getElementById('exam-proposed-matrix').classList.add('hidden');
+  updateExamQuestionMode();
+  updateExamOverlapPolicy();
+});
+
 function updateExamMatrixStatuses() {
   updateExamMatrixStatus('exam-mcq-count',
-    ['exam-mcq-remember', 'exam-mcq-understand', 'exam-mcq-apply'],
+    ['exam-mcq-remember', 'exam-mcq-understand', 'exam-mcq-apply', 'exam-mcq-apply-high'],
     ['exam-mcq-easy', 'exam-mcq-medium', 'exam-mcq-hard'],
     'exam-mcq-matrix-status');
   updateExamMatrixStatus('exam-essay-count',
     ['exam-essay-understand', 'exam-essay-apply', 'exam-essay-apply-high'],
     ['exam-essay-easy', 'exam-essay-medium', 'exam-essay-hard'],
     'exam-essay-matrix-status');
-  const overlap = document.getElementById('exam-overlap');
-  overlap.max = String(Math.max(0, examNumber('exam-mcq-count') - 1));
-  if (examNumber('exam-overlap') > Number(overlap.max)) {
-    overlap.value = overlap.max;
+}
+
+let examPolicyTimer = null;
+async function updateExamOverlapPolicy() {
+  const payload = buildExamPayload();
+  const total = payload.mcq_count + payload.essay_count;
+  if (!Number.isFinite(total) || total < 1) return;
+  try {
+    const policy = await apiRequest(`/exams/policy?total=${encodeURIComponent(total)}`);
+    const overlap = document.getElementById('exam-overlap');
+    overlap.max = String(policy.max_shared_total);
+    if (examNumber('exam-overlap') > policy.max_shared_total) {
+      overlap.value = String(policy.max_shared_total);
+    }
+    const overlapK = examNumber('exam-overlap');
+    const hardCooldown = policy.hard_cooldown_sessions === null
+      ? 'Câu khó chỉ được dùng lại sau khi làm mới kho.'
+      : policy.hard_cooldown_sessions === 0
+        ? 'Câu khó được dùng lại ở đợt sau.'
+        : `Câu khó được dùng lại sau ${policy.hard_cooldown_sessions} đợt đã phát hành.`;
+    document.getElementById('exam-overlap-policy').textContent =
+      `Tổng trùng tối đa ${policy.max_shared_total} câu để đề khác nhau hơn ${Math.round(policy.min_difference_ratio * 100)}%. ` +
+      `Cùng ca: dễ ≤ ${overlapK}, vừa ≤ ${Math.floor(overlapK / 2)}, khó = 0. ${hardCooldown}`;
+  } catch {
+    // The API remains the source of truth when the batch is submitted.
   }
 }
 
 document.querySelectorAll('#exam-panel input[type="number"]')
-  .forEach((input) => input.addEventListener('input', updateExamMatrixStatuses));
+  .forEach((input) => input.addEventListener('input', () => {
+    updateExamMatrixStatuses();
+    window.clearTimeout(examPolicyTimer);
+    examPolicyTimer = window.setTimeout(updateExamOverlapPolicy, 250);
+  }));
 updateExamMatrixStatuses();
+updateExamQuestionMode();
+updateExamOverlapPolicy();
+
+async function renderExamChapterQuotas() {
+  const wrapper = document.getElementById('exam-chapter-quotas');
+  if (document.getElementById('exam-collapse-chapters').checked) {
+    wrapper.classList.add('hidden');
+    wrapper.replaceChildren();
+    return;
+  }
+  const subject = document.getElementById('exam-subject').value;
+  if (!subject) return;
+  const metadata = await apiRequest(`/metadata?subject=${encodeURIComponent(subject)}`);
+  wrapper.classList.remove('hidden');
+  wrapper.innerHTML = `
+    <p class="exam-help">Nhập tổng câu trắc nghiệm và tự luận cho từng chương. Hai tổng phải khớp số câu phía trên.</p>
+    <div class="exam-chapter-header"><strong>Chương</strong><strong>Trắc nghiệm</strong><strong>Tự luận</strong></div>
+    ${(metadata.chapters || []).map((chapter, index) => `
+      <div class="exam-chapter-row">
+        <span>${escapeHtml(chapter)}</span>
+        <input aria-label="Số câu trắc nghiệm ${escapeHtml(chapter)}" type="number" min="0" value="0" data-chapter-index="${index}" data-question-type="MULTIPLE_CHOICE">
+        <input aria-label="Số câu tự luận ${escapeHtml(chapter)}" type="number" min="0" value="0" data-chapter-index="${index}" data-question-type="ESSAY">
+        <span class="exam-chapter-name hidden">${escapeHtml(chapter)}</span>
+      </div>`).join('')}
+    <input class="hidden" type="hidden" value="${escapeHtml(JSON.stringify(metadata.chapters || []))}" id="exam-chapter-values">`;
+  updateExamQuestionMode();
+}
+
+document.getElementById('exam-subject').addEventListener('change', () => {
+  proposedExamMatrix = null;
+  proposedExamSignature = null;
+  document.getElementById('exam-proposed-matrix').replaceChildren();
+  document.getElementById('exam-proposed-matrix').classList.add('hidden');
+  renderExamChapterQuotas().catch((error) => setMessage(document.getElementById('exam-message'), error.message, true));
+  renderExamSessions().catch((error) => setMessage(document.getElementById('exam-message'), error.message, true));
+  renderHardUnlockHistory().catch(() => {});
+});
+document.getElementById('exam-collapse-chapters').addEventListener('change', () => {
+  renderExamChapterQuotas().catch((error) => setMessage(document.getElementById('exam-message'), error.message, true));
+});
+
+async function renderExamSessions() {
+  const subject = document.getElementById('exam-subject').value;
+  const select = document.getElementById('exam-session-select');
+  const priorValue = select.value;
+  let sessions = [];
+  if (subject) {
+    sessions = await apiRequest(`/exams/sessions?subject=${encodeURIComponent(subject)}`);
+  }
+  select.innerHTML = `<option value="">Không liên kết đợt (bỏ qua cooldown câu khó)</option>
+    ${sessions.map((session) => `<option value="${escapeHtml(session.id)}">${escapeHtml(session.name)} · ${escapeHtml(session.academic_year)} · ${escapeHtml(session.starts_on)}</option>`).join('')}
+    <option value="__new__">Tạo đợt thi mới…</option>`;
+  if ([...select.options].some((option) => option.value === priorValue)) select.value = priorValue;
+  const isNew = select.value === '__new__';
+  document.getElementById('exam-session-name-wrap').classList.toggle('hidden', !isNew);
+  document.getElementById('exam-session-start-wrap').classList.toggle('hidden', !isNew);
+}
+
+document.getElementById('exam-session-select').addEventListener('change', (event) => {
+  const isNew = event.currentTarget.value === '__new__';
+  document.getElementById('exam-session-name-wrap').classList.toggle('hidden', !isNew);
+  document.getElementById('exam-session-start-wrap').classList.toggle('hidden', !isNew);
+});
+
+async function renderHardUnlockHistory() {
+  const subject = document.getElementById('exam-subject').value;
+  const host = document.getElementById('exam-hard-unlock-history');
+  if (!subject) { host.replaceChildren(); return; }
+  const history = await apiRequest(`/exams/subjects/${encodeURIComponent(subject)}/hard-unlocks`);
+  host.innerHTML = history.length ? history.map((item) => `
+    <li>${escapeHtml(item.created_at)} · ${escapeHtml(item.performed_by)} — ${escapeHtml(item.reason)}</li>
+  `).join('') : '<li>Chưa có lần mở khóa nào.</li>';
+}
+
+document.getElementById('unlock-hard-bank').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const subject = document.getElementById('exam-subject').value;
+  const confirmSubject = document.getElementById('exam-unlock-confirm').value.trim();
+  const reason = document.getElementById('exam-unlock-reason').value.trim();
+  const performedBy = document.getElementById('exam-unlock-by').value.trim();
+  if (!subject) { setMessage(document.getElementById('exam-message'), 'Chọn môn học trước.', true); return; }
+  if (confirmSubject !== subject) { setMessage(document.getElementById('exam-message'), 'Mã môn xác nhận chưa khớp.', true); return; }
+  if (reason.length < 10 || performedBy.length < 2) {
+    setMessage(document.getElementById('exam-message'), 'Nhập lý do từ 10 ký tự và tên người thực hiện.', true);
+    return;
+  }
+  button.disabled = true;
+  try {
+    await apiRequest(`/exams/subjects/${encodeURIComponent(subject)}/hard-unlock`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm_subject: confirmSubject, reason, performed_by: performedBy }),
+    });
+    document.getElementById('exam-unlock-confirm').value = '';
+    document.getElementById('exam-unlock-reason').value = '';
+    await renderHardUnlockHistory();
+    setMessage(document.getElementById('exam-message'), 'Đã mở khóa kho câu khó và ghi lịch sử.');
+  } catch (error) {
+    setMessage(document.getElementById('exam-message'), error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function chapterQuotasFor(questionType, total) {
+  if (document.getElementById('exam-collapse-chapters').checked) return { '*': total };
+  const chapters = JSON.parse(document.getElementById('exam-chapter-values')?.value || '[]');
+  const quotas = {};
+  document.querySelectorAll(`#exam-chapter-quotas input[data-question-type="${questionType}"]`)
+    .forEach((input) => {
+      const chapter = chapters[Number(input.dataset.chapterIndex)];
+      if (chapter) quotas[chapter] = Number(input.value || 0);
+    });
+  const sum = Object.values(quotas).reduce((left, right) => left + right, 0);
+  if (sum !== total) {
+    throw new Error(`Tổng phân bổ chương ${questionType === 'MULTIPLE_CHOICE' ? 'trắc nghiệm' : 'tự luận'} phải bằng ${total} (hiện là ${sum}).`);
+  }
+  return quotas;
+}
+
+async function requestExamMatrix(questionType, total, chapters, bloom, difficulty, overlap) {
+  if (!total) return { feasible: true, cells: [] };
+  const result = await apiRequest('/exams/matrix/propose', {
+    method: 'POST',
+    body: JSON.stringify({
+      subject: document.getElementById('exam-subject').value,
+      question_type: questionType,
+      total,
+      exam_total: (() => {
+        const payload = buildExamPayload();
+        return payload.mcq_count + payload.essay_count;
+      })(),
+      chapters,
+      bloom,
+      difficulty,
+      planned_variants: examNumber('exam-planned-variants'),
+      overlap_limit: overlap,
+      locks: proposedExamSignature === currentExamProposalSignature(buildExamPayload())
+        ? collectLockedCells(questionType)
+        : [],
+    }),
+  });
+  if (!result.feasible) {
+    const first = result.shortages?.[0];
+    if (first?.cell) {
+      throw new Error(`Thiếu câu ở ${first.cell.chapter} – ${first.cell.bloom} – ${first.cell.difficulty}: cần ${first.needed}, có ${first.available}.`);
+    }
+    if (first?.dimension) {
+      throw new Error(`Thiếu theo ${first.dimension} ${first.key}: cần ${first.needed}, có ${first.available}.`);
+    }
+    throw new Error('Không thể phân bổ ma trận theo các giới hạn hiện tại.');
+  }
+  return result;
+}
+
+function currentExamProposalSignature(payload = buildExamPayload()) {
+  return JSON.stringify({
+    subject: payload.subject,
+    mcq_count: payload.mcq_count,
+    essay_count: payload.essay_count,
+    mcq_bloom: payload.mcq_bloom,
+    mcq_difficulty: payload.mcq_difficulty,
+    essay_bloom: payload.essay_bloom,
+    essay_difficulty: payload.essay_difficulty,
+    overlap_limit_mcq: payload.overlap_limit_mcq,
+    planned_variants: examNumber('exam-planned-variants'),
+    mcq_chapters: payload.mcq_count
+      ? chapterQuotasFor('MULTIPLE_CHOICE', payload.mcq_count)
+      : {},
+    essay_chapters: payload.essay_count
+      ? chapterQuotasFor('ESSAY', payload.essay_count)
+      : {},
+  });
+}
+
+function renderExamMatrixProposals(proposals) {
+  const host = document.getElementById('exam-proposed-matrix');
+  const blocks = [
+    ...(selectedExamType('mcq') ? [['Trắc nghiệm', proposals.mcq]] : []),
+    ...(selectedExamType('essay') ? [['Tự luận', proposals.essay]] : []),
+  ];
+  host.innerHTML = blocks.map(([title, result]) => `
+    <h4>${title}</h4>
+    ${result.cells.length ? `<div class="exam-proposed-table">
+      <div class="exam-proposed-head"><span>Chương</span><span>Bloom</span><span>Độ khó</span><span>Câu / kho · số mã ước tính</span></div>
+      ${result.cells.map((cell) => `<div class="exam-proposed-row">
+        <span>${escapeHtml(cell.chapter)}</span><span>${escapeHtml(LABELS.bloom[cell.bloom] || cell.bloom)}</span>
+        <span>${escapeHtml(LABELS.difficulty[cell.difficulty] || cell.difficulty)}</span>
+        <label class="exam-cell-count"><input type="number" min="0" max="${cell.capacity}" value="${cell.count}"
+          data-question-type="${title === 'Trắc nghiệm' ? 'MULTIPLE_CHOICE' : 'ESSAY'}"
+          data-chapter="${escapeHtml(cell.chapter)}" data-bloom="${escapeHtml(cell.bloom)}"
+          data-difficulty="${escapeHtml(cell.difficulty)}" data-original="${cell.count}" data-locked="false">
+          <span>/ ${cell.capacity} · ${cell.count ? `~${cell.max_variants_estimate} mã` : '—'}</span></label>
+      </div>`).join('')}
+    </div>${result.excluded_unclassified ? `<p class="exam-help">Đã loại ${result.excluded_unclassified} câu chưa đủ metadata để xếp vào ma trận.</p>` : ''}` : '<p class="exam-help">Không có câu ở dạng này.</p>'}`).join('');
+  host.classList.remove('hidden');
+  host.querySelectorAll('.exam-cell-count input').forEach((input) => {
+    input.addEventListener('input', () => {
+      input.dataset.locked = String(Number(input.value) !== Number(input.dataset.original));
+      input.closest('.exam-proposed-row').classList.toggle('is-locked', input.dataset.locked === 'true');
+    });
+  });
+}
+
+function collectLockedCells(questionType) {
+  return [...document.querySelectorAll('.exam-cell-count input')]
+    .filter((input) => input.dataset.questionType === questionType && input.dataset.locked === 'true')
+    .map((input) => ({
+      chapter: input.dataset.chapter,
+      bloom: input.dataset.bloom,
+      difficulty: input.dataset.difficulty,
+      count: Number(input.value || 0),
+    }));
+}
+
+function collectProposedCells(questionType, expectedTotal, chapterQuota, bloomQuota, difficultyQuota) {
+  const cells = [...document.querySelectorAll('.exam-cell-count input')]
+    .filter((input) => input.dataset.questionType === questionType)
+    .map((input) => ({
+      chapter: input.dataset.chapter,
+      bloom: input.dataset.bloom,
+      difficulty: input.dataset.difficulty,
+      count: Number(input.value || 0),
+    }));
+  if (cells.reduce((sum, cell) => sum + cell.count, 0) !== expectedTotal) {
+    throw new Error(`Tổng ma trận phải bằng ${expectedTotal} câu.`);
+  }
+  for (const [dimension, requested] of Object.entries({
+    chapter: chapterQuota,
+    bloom: bloomQuota,
+    difficulty: difficultyQuota,
+  })) {
+    const actual = {};
+    cells.forEach((cell) => { actual[cell[dimension]] = (actual[cell[dimension]] || 0) + cell.count; });
+    const positive = (values) => Object.entries(values).filter(([, count]) => count > 0).sort();
+    if (JSON.stringify(positive(actual)) !== JSON.stringify(positive(requested))) {
+      throw new Error(`Ma trận đã chỉnh phải giữ nguyên phân bổ theo ${dimension}.`);
+    }
+  }
+  return cells;
+}
+
+async function proposeCurrentExamMatrix() {
+  const payload = buildExamPayload();
+  const signature = currentExamProposalSignature(payload);
+  const mcqChapters = payload.mcq_count
+    ? chapterQuotasFor('MULTIPLE_CHOICE', payload.mcq_count)
+    : {};
+  const essayChapters = payload.essay_count
+    ? chapterQuotasFor('ESSAY', payload.essay_count)
+    : {};
+  const mcq = await requestExamMatrix(
+    'MULTIPLE_CHOICE', payload.mcq_count, mcqChapters,
+    payload.mcq_bloom, payload.mcq_difficulty, payload.overlap_limit_mcq,
+  );
+  const essay = await requestExamMatrix(
+    'ESSAY', payload.essay_count, essayChapters,
+    payload.essay_bloom, payload.essay_difficulty, payload.overlap_limit_mcq,
+  );
+  proposedExamMatrix = { mcq, essay };
+  proposedExamSignature = signature;
+  renderExamMatrixProposals(proposedExamMatrix);
+  return proposedExamMatrix;
+}
+
+document.getElementById('propose-exam-matrix').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await proposeCurrentExamMatrix();
+    setMessage(document.getElementById('exam-message'), 'Đã phân bổ xong. Kiểm tra ma trận và kho trước khi tạo đợt.');
+  } catch (error) {
+    setMessage(document.getElementById('exam-message'), error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 function buildExamPayload() {
+  const mcqSelected = selectedExamType('mcq');
+  const essaySelected = selectedExamType('essay');
   return {
     subject: document.getElementById('exam-subject').value,
     academic_year: document.getElementById('exam-year').value.trim(),
-    mcq_count: examNumber('exam-mcq-count'),
+    mcq_count: mcqSelected ? examNumber('exam-mcq-count') : 0,
     mcq_bloom: {
-      REMEMBER: examNumber('exam-mcq-remember'),
-      UNDERSTAND: examNumber('exam-mcq-understand'),
-      APPLY: examNumber('exam-mcq-apply'),
+      REMEMBER: mcqSelected ? examNumber('exam-mcq-remember') : 0,
+      UNDERSTAND: mcqSelected ? examNumber('exam-mcq-understand') : 0,
+      APPLY: mcqSelected ? examNumber('exam-mcq-apply') : 0,
+      APPLY_HIGH: mcqSelected ? examNumber('exam-mcq-apply-high') : 0,
     },
     mcq_difficulty: {
-      EASY: examNumber('exam-mcq-easy'),
-      MEDIUM: examNumber('exam-mcq-medium'),
-      HARD: examNumber('exam-mcq-hard'),
+      EASY: mcqSelected ? examNumber('exam-mcq-easy') : 0,
+      MEDIUM: mcqSelected ? examNumber('exam-mcq-medium') : 0,
+      HARD: mcqSelected ? examNumber('exam-mcq-hard') : 0,
     },
-    essay_count: examNumber('exam-essay-count'),
+    essay_count: essaySelected ? examNumber('exam-essay-count') : 0,
     essay_bloom: {
-      UNDERSTAND: examNumber('exam-essay-understand'),
-      APPLY: examNumber('exam-essay-apply'),
-      APPLY_HIGH: examNumber('exam-essay-apply-high'),
+      UNDERSTAND: essaySelected ? examNumber('exam-essay-understand') : 0,
+      APPLY: essaySelected ? examNumber('exam-essay-apply') : 0,
+      APPLY_HIGH: essaySelected ? examNumber('exam-essay-apply-high') : 0,
     },
     essay_difficulty: {
-      EASY: examNumber('exam-essay-easy'),
-      MEDIUM: examNumber('exam-essay-medium'),
-      HARD: examNumber('exam-essay-hard'),
+      EASY: essaySelected ? examNumber('exam-essay-easy') : 0,
+      MEDIUM: essaySelected ? examNumber('exam-essay-medium') : 0,
+      HARD: essaySelected ? examNumber('exam-essay-hard') : 0,
     },
-    overlap_limit_mcq: examNumber('exam-overlap'),
+    overlap_limit_mcq: selectedExamType('mcq') ? examNumber('exam-overlap') : 0,
     duration_minutes: examNumber('exam-duration'),
     total_points: examNumber('exam-points'),
   };
@@ -885,19 +1539,65 @@ document.getElementById('create-exam-batch').addEventListener('click', async () 
     }
 
     setMessage(message, 'Đang kiểm tra kho câu hỏi…');
+    if (!proposedExamMatrix || proposedExamSignature !== currentExamProposalSignature(payload)) {
+      await proposeCurrentExamMatrix();
+    }
+    const mcqCells = payload.mcq_count ? collectProposedCells(
+      'MULTIPLE_CHOICE', payload.mcq_count,
+      chapterQuotasFor('MULTIPLE_CHOICE', payload.mcq_count),
+      payload.mcq_bloom,
+      payload.mcq_difficulty,
+    ) : [];
+    const essayCells = payload.essay_count ? collectProposedCells(
+      'ESSAY', payload.essay_count,
+      chapterQuotasFor('ESSAY', payload.essay_count),
+      payload.essay_bloom,
+      payload.essay_difficulty,
+    ) : [];
+    let sessionId = document.getElementById('exam-session-select').value || null;
+    if (sessionId === '__new__') {
+      const name = document.getElementById('exam-session-name').value.trim();
+      const startsOn = document.getElementById('exam-session-starts-on').value;
+      if (!name || !startsOn) throw new Error('Nhập tên và ngày bắt đầu của đợt thi.');
+      const session = await apiRequest('/exams/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          subject: payload.subject,
+          name,
+          academic_year: payload.academic_year,
+          starts_on: startsOn,
+        }),
+      });
+      sessionId = session.id;
+      await renderExamSessions();
+      document.getElementById('exam-session-select').value = sessionId;
+    }
+    const v2Payload = {
+      subject: payload.subject,
+      academic_year: payload.academic_year,
+      session_id: sessionId,
+      exam_date: document.getElementById('exam-date').value || null,
+      shift_label: document.getElementById('exam-shift').value.trim() || null,
+      duration_minutes: payload.duration_minutes,
+      total_points: payload.total_points,
+      overlap_limit: payload.overlap_limit_mcq,
+      planned_variants: examNumber('exam-planned-variants'),
+      mcq: { count: payload.mcq_count, cells: mcqCells },
+      essay: { count: payload.essay_count, cells: essayCells },
+    };
     const result = await apiRequest('/exams/batches', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(v2Payload),
     });
 
     activeExamBatchId = result.batch_id;
     document.getElementById('exam-batch-info').textContent =
-      `Đợt ${result.batch_id} · Trắc nghiệm: ` +
-      `${result.inventory.mcq_assignable}/${result.inventory.mcq_requested} · ` +
-      `Tự luận: ${result.inventory.essay_assignable}/${result.inventory.essay_requested}`;
+      `Đợt ${result.batch_id} · Tối đa ${result.max_shared_total} câu chung · ` +
+      `${result.planned_variants} mã đề dự kiến`;
 
     document.getElementById('generate-exam-variant').disabled = false;
-    setMessage(message, 'Kho đủ câu. Đợt đề đã tạo; có thể sinh một mã đề.');
+    setMessage(message, 'Ma trận đã lưu cố định. Khi sinh mã, hệ thống sẽ kiểm tra lại lịch sử trùng và cooldown.');
+    refreshExamHistory();
   } catch (error) {
     setMessage(message, error.message, true);
   } finally {
@@ -920,36 +1620,53 @@ document.getElementById('generate-exam-variant').addEventListener('click', async
 
     const preview = document.getElementById('exam-preview');
     preview.classList.remove('hidden');
-    preview.innerHTML = `
-      <div class="exam-paper-heading">
-        <strong>ĐỀ THI ${escapeHtml(variant.subject)}</strong>
-        <span>Năm học ${escapeHtml(variant.academic_year)} · Mã đề ${escapeHtml(variant.code)}</span>
-        <span>Thời gian: ${escapeHtml(variant.duration_minutes)} phút · Tổng điểm: ${escapeHtml(variant.total_points)}</span>
-      </div>
-      ${(variant.student_questions || []).map((question) => `
-        <article class="exam-question">
-          <strong>Câu ${question.number}.</strong> ${escapeHtml(question.content)}
-          ${(question.options || []).map((option) => `
-            <div class="exam-option">${escapeHtml(option.label)}. ${escapeHtml(option.content)}</div>
-          `).join('')}
-        </article>
-      `).join('')}
-      <details class="exam-answer-key">
-        <summary>Đáp án tham khảo — chỉ dành cho giảng viên</summary>
-        ${(variant.answer_key || []).map((item) => `
-          <p><strong>Câu ${item.number}:</strong> ${escapeHtml(item.answer || '')}</p>
-        `).join('')}
-      </details>
-      <button class="secondary no-print" type="button" id="print-exam">In đề / Lưu PDF</button>
-    `;
-
-    document.getElementById('print-exam')
-      .addEventListener('click', () => window.print());
+    preview.innerHTML = variantOutputMarkup(variant, true);
+    connectPrintButtons(preview);
+    document.getElementById('release-exam-variant').addEventListener('click', async (event) => {
+      const releasedBy = document.getElementById('exam-released-by').value.trim();
+      if (releasedBy.length < 2) {
+        setMessage(message, 'Nhập tên người phát hành trước.', true);
+        return;
+      }
+      const action = event.currentTarget;
+      action.disabled = true;
+      try {
+        await apiRequest(`/exams/variants/${encodeURIComponent(action.dataset.variantId)}/release`, {
+          method: 'POST', body: JSON.stringify({ released_by: releasedBy }),
+        });
+        document.getElementById('variant-status').textContent = 'Trạng thái: Đã phát hành';
+        action.disabled = true;
+        document.getElementById('discard-exam-variant').disabled = true;
+        setMessage(message, `Đã phát hành mã ${variant.code}.`);
+      } catch (error) {
+        action.disabled = false;
+        setMessage(message, error.message, true);
+      }
+    });
+    document.getElementById('discard-exam-variant').addEventListener('click', async (event) => {
+      const action = event.currentTarget;
+      if (action.dataset.confirm !== 'true') {
+        action.dataset.confirm = 'true';
+        action.textContent = 'Bấm lần nữa để hủy nháp';
+        return;
+      }
+      action.disabled = true;
+      try {
+        await apiRequest(`/exams/variants/${encodeURIComponent(action.dataset.variantId)}/discard`, { method: 'POST' });
+        document.getElementById('variant-status').textContent = 'Trạng thái: Đã hủy';
+        document.getElementById('release-exam-variant').disabled = true;
+        setMessage(message, `Đã hủy bản nháp mã ${variant.code}.`);
+      } catch (error) {
+        action.disabled = false;
+        setMessage(message, error.message, true);
+      }
+    });
 
     setMessage(
       message,
       `Đã sinh mã ${variant.code} gồm ${variant.question_count} câu.`,
     );
+    refreshExamHistory();
     preview.scrollIntoView({ behavior: 'smooth' });
   } catch (error) {
     setMessage(message, error.message, true);
@@ -968,6 +1685,11 @@ async function initializeApp() {
       loadSubjects(),
       loadSearchMetadata(),
       refreshQuestionBank(),
+    ]);
+    await Promise.allSettled([
+      renderExamSessions(),
+      renderExamChapterQuotas(),
+      renderHardUnlockHistory(),
     ]);
     const subjectsResult = results[0];
     if (subjectsResult.status === 'rejected') {

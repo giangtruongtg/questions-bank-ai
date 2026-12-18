@@ -18,13 +18,24 @@ Các kết quả similarity và thứ hạng được dùng để hỗ trợ rà
 - Tìm kiếm ngữ nghĩa, lọc theo môn/chương/độ khó và ưu tiên kết quả theo CLO/Bloom.
 - Nhập hàng loạt câu hỏi từ Excel qua bước xem trước, kiểm tra lỗi và xác nhận trước khi lưu.
 - Lưu vector embedding trong PostgreSQL bằng extension pgvector.
+- Sinh mã đề từ ma trận chương × Bloom × độ khó, kiểm tra tồn kho và giới hạn câu dùng chung.
+- Theo dõi mã đề nháp/đã phát hành/đã hủy và thời gian chờ sử dụng lại câu khó.
+
+## Quy tắc sinh đề
+
+- Bloom và độ khó là hai chiều độc lập; ma trận lưu cố định từng ô chương × Bloom × độ khó. Người tạo đề có thể sửa số câu từng ô, nhưng các tổng theo chương, Bloom và độ khó phải tiếp tục khớp.
+- Khi thiếu câu ở một ô, hệ thống báo số cần, số còn dùng được và phần đang bị chặn bởi cùng ca/đợt hoặc cooldown. Hệ thống không tự mượn câu từ ô gần đó.
+- Khi tạo đề, câu trùng được gộp theo nội dung chính xác, liên kết `based_on` hoặc clone group đã lưu; điểm embedding chưa tự động gộp câu gần nghĩa.
+- Cùng ca: câu dễ dùng trong ngân sách `K`, câu vừa trong `K/2`, câu khó không lặp; tổng câu chung vẫn phải dưới ngưỡng khác biệt tối thiểu. Giữa các đợt, câu khó được mở lại sau số đợt đã phát hành trong cấu hình cooldown.
+- Mỗi đợt lưu bản chụp chính sách áp dụng lúc tạo. Chỉ mã đã phát hành mới tính vào cooldown giữa các đợt; bản nháp cùng ca/đợt vẫn ngăn lặp câu trong bộ đề đang soạn.
+- Nếu ma trận có câu khó và cooldown đang bật, cần liên kết hoặc tạo đợt thi; nếu không, hệ thống không thể xác định lịch sử các đợt để kiểm tra lượt dùng lại.
 
 ## Kiến trúc xử lý
 
 1. Backend chuẩn hóa nội dung và tách từ tiếng Việt bằng `underthesea`.
-2. Model `bkai-foundation-models/vietnamese-bi-encoder` tạo embedding 768 chiều.
-3. pgvector lưu trữ vector và hỗ trợ truy vấn cosine similarity.
-4. STS biểu thị độ tương đồng ngữ nghĩa. STR kết hợp cosine similarity với mức khớp Bloom và CLO:
+2. Model `bkai-foundation-models/vietnamese-bi-encoder` tạo embedding 768 chiều. Nội dung vượt giới hạn đầu vào được chia theo tokenizer của model.
+3. pgvector lưu từng vector đoạn gắn với câu hỏi. Phát hiện trùng so độ phủ theo hai chiều giữa các đoạn; tìm kiếm dùng độ phủ từ truy vấn để vẫn tìm được câu dài khi chỉ một đoạn phù hợp. Vector gộp cũ được giữ làm đường tương thích cho câu chưa backfill.
+4. STS biểu thị độ tương đồng ngữ nghĩa. Với câu dài, STS là điểm độ phủ theo đoạn; với câu ngắn, nó gần cosine similarity. STR kết hợp STS với mức khớp Bloom và CLO:
 
    `STR = 0.70 × cosine + 0.15 × Bloom + 0.15 × CLO`
 
@@ -207,27 +218,38 @@ Script tự khởi tạo schema/extension nếu cần, tiền xử lý nội dun
 
 ## API chính
 
-| Endpoint                             | Mô tả                                 |
-| ------------------------------------ | ------------------------------------- |
-| `GET /api/health`                    | Trạng thái API                        |
-| `GET /api/subjects`                  | Liệt kê môn học                       |
-| `POST /api/subjects`                 | Tạo môn học                           |
-| `GET /api/questions`                 | Danh sách câu hỏi gần đây             |
-| `POST /api/questions`                | Tạo câu hỏi                           |
-| `POST /api/questions/import/preview` | Xem trước và kiểm tra file Excel      |
-| `POST /api/questions/import/commit`  | Lưu các dòng đã chọn từ bản xem trước |
-| `POST /api/questions/duplicates`     | Kiểm tra câu gần trùng                |
-| `POST /api/search`                   | Tìm kiếm ngữ nghĩa                    |
-| `GET /api/metadata`                  | Metadata hỗ trợ giao diện             |
+| Endpoint                                         | Mô tả                                      |
+| ------------------------------------------------ | ------------------------------------------ |
+| `GET /api/health`                                | Trạng thái API                             |
+| `GET /api/subjects`                              | Liệt kê môn học                            |
+| `POST /api/subjects`                             | Tạo môn học                                |
+| `GET /api/questions`                             | Danh sách câu hỏi gần đây                  |
+| `POST /api/questions`                            | Tạo câu hỏi                                |
+| `POST /api/questions/import/preview`             | Xem trước và kiểm tra file Excel           |
+| `POST /api/questions/import/commit`              | Lưu các dòng đã chọn từ bản xem trước      |
+| `POST /api/questions/duplicates`                 | Kiểm tra câu gần trùng                     |
+| `POST /api/search`                               | Tìm kiếm ngữ nghĩa                         |
+| `GET /api/metadata`                              | Metadata hỗ trợ giao diện                  |
+| `GET /api/exams/policy?total=N`                  | Ngưỡng trùng theo tổng số câu              |
+| `POST /api/exams/matrix/propose`                 | Tự phân bổ ma trận Bloom × độ khó × chương |
+| `POST /api/exams/sessions`                       | Tạo đợt thi                                |
+| `POST /api/exams/batches`                        | Tạo ca thi và lưu ma trận                  |
+| `POST /api/exams/batches/{id}/variants`          | Sinh mã đề nháp                            |
+| `GET /api/exams/history`                         | Danh sách batch và mã đề cho cây lịch sử   |
+| `GET /api/exams/variants/{id}?include_answer_key=true` | Xem mã đề cùng đáp án tham khảo      |
+| `POST /api/exams/variants/{id}/release`          | Phát hành mã đề                            |
+| `POST /api/exams/variants/{id}/discard`          | Hủy bản nháp                               |
+| `POST /api/exams/subjects/{subject}/hard-unlock` | Mở khóa câu khó, có ghi lịch sử            |
 
 ## Giới hạn prototype
 
 - Nội dung đầu vào là văn bản, tối đa 20.000 ký tự ở tầng API.
-- Văn bản dài được chia thành các đoạn để tạo embedding; mức độ phù hợp của cách chia đoạn cần được đánh giá trên dữ liệu thực tế.
-- Chưa hỗ trợ sửa/xóa câu hỏi, đăng nhập, phân quyền hoặc sinh câu hỏi/đề thi.
-- Ngưỡng similarity cần được đánh giá lại trên dữ liệu thực tế trước khi áp dụng cho quy trình chính thức.
+- Câu hỏi dài được lưu nguyên văn và có vector riêng cho từng đoạn. Câu cũ cần được cập nhật vector bằng lệnh `python scripts/backfill_embedding_chunks.py` trong container API; cho đến lúc đó chúng tiếp tục được tìm bằng vector gộp cũ.
+- Chưa hỗ trợ sửa/xóa câu hỏi, đăng nhập, phân quyền hoặc sinh câu hỏi bằng AI. API phát hành/mở khóa ghi tên người thao tác dạng văn bản, chưa xác thực danh tính.
+- Ngưỡng similarity và chính sách trùng cần được đánh giá lại trên dữ liệu thực tế trước khi áp dụng cho quy trình chính thức.
 
 ## Tài liệu
 
+- [README chi tiết đợt hoàn thiện đầu ra sinh đề](docs/README_EXAM_GENERATION.md)
 - [Báo cáo rà soát chi tiết](docs/BAO_CAO_DANH_GIA_CHI_TIET.md)
 - [Báo cáo thiết kế STS/STR](docs/BAO_CAO_STS_STR.md)
