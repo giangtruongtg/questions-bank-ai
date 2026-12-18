@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/app ./app
 COPY backend/data ./data
+COPY backend/scripts ./scripts
 COPY backend/seed_questions.py ./seed_questions.py
 
 EXPOSE 8000

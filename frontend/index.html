@@ -4,18 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Question Bank</title>
-  <link rel="stylesheet" href="styles.css?v=exam-layout-3">
+  <link rel="stylesheet" href="styles.css?v=exam-history-approved-v1">
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <span class="brand-mark">Q</span>
-      <strong>Question Bank AI</strong>
-    </div>
     <span id="api-status" class="status">Đang kết nối…</span>
   </header>
 
-  <main>
+  <div class="app-shell">
+    <aside class="app-sidebar">
+      <div class="sidebar-brand">
+        <span class="brand-mark">Q</span>
+        <span><strong>Question Bank AI</strong><small>Quản lý ngân hàng & đề thi</small></span>
+      </div>
+      <p class="sidebar-label">KHÔNG GIAN LÀM VIỆC</p>
+      <nav class="tabs" aria-label="Điều hướng chính">
+        <button class="tab active" data-panel="add-panel" type="button"><span>▤</span> Thêm câu hỏi</button>
+        <button class="tab" data-panel="search-panel" type="button"><span>⌕</span> Tìm câu hỏi</button>
+        <button class="tab" data-panel="bank-panel" type="button"><span>▧</span> Ngân hàng câu hỏi</button>
+        <button class="tab" data-panel="exam-panel" type="button"><span>✎</span> Sinh đề</button>
+        <button class="tab" data-panel="exam-history-panel" type="button"><span>◷</span> Lịch sử mã đề</button>
+      </nav>
+      <div class="sidebar-note"><strong>Kho đề thi</strong><span>Mở lại mã đề đã lưu để xem nội dung và đáp án theo đúng bản chụp lúc sinh.</span></div>
+    </aside>
+    <div class="app-content">
+      <main class="app-main">
     <section class="hero">
       <div>
         <p class="eyebrow">NGÂN HÀNG CÂU HỎI THÔNG MINH</p>
@@ -30,13 +43,6 @@
         <span>câu hỏi trong ngân hàng</span>
       </div>
     </section>
-
-    <nav class="tabs">
-      <button class="tab active" data-panel="add-panel">Thêm câu hỏi</button>
-      <button class="tab" data-panel="search-panel">Tìm kiếm ngữ nghĩa</button>
-      <button class="tab" data-panel="bank-panel">Ngân hàng câu hỏi</button>
-      <button class="tab" data-panel="exam-panel">Sinh đề</button>
-    </nav>
 
     <section id="add-panel" class="panel active">
       <div class="panel-heading">
@@ -218,7 +224,7 @@
       <div class="panel-heading">
         <div>
           <p class="eyebrow">SEMANTIC RETRIEVAL</p>
-          <h2>Tìm theo ý nghĩa</h2>
+          <h2>Tìm câu hỏi theo ý nghĩa</h2>
           <p class="muted">
             STS hiển thị độ tương đồng; thứ hạng STR kết hợp tương đồng với Bloom và CLO.
           </p>
@@ -267,6 +273,10 @@
         </div>
         <button class="primary" type="submit">Tìm câu hỏi <b>→</b></button>
       </form>
+      <div class="search-results-actions">
+        <span class="muted">Tối đa 20 câu gần nghĩa nhất.</span>
+        <button id="print-search-results" class="secondary" type="button" disabled>In danh sách</button>
+      </div>
       <div id="search-results" class="results"></div>
     </section>
 
@@ -294,17 +304,39 @@
           <p class="muted">
             Tạo đợt theo ma trận, sau đó sinh từng mã đề. Hệ thống ghép Bloom
             và độ khó theo câu có sẵn, xáo thứ tự câu và phương án; giới hạn trùng
-            được áp dụng giữa các mã trong cùng đợt.
+            được áp dụng giữa các mã đề.
           </p>
         </div>
       </div>
 
       <div class="exam-grid exam-settings-grid">
+        <label>Loại đề
+          <select id="exam-question-mode">
+            <option value="both">Trắc nghiệm và tự luận</option>
+            <option value="mcq">Chỉ trắc nghiệm</option>
+            <option value="essay">Chỉ tự luận</option>
+          </select>
+        </label>
         <label>Môn học
           <select id="exam-subject"></select>
         </label>
         <label>Năm học
           <input id="exam-year" value="2026-2027" maxlength="20">
+        </label>
+        <label>Đợt thi
+          <select id="exam-session-select"><option value="">Không liên kết đợt</option><option value="__new__">Tạo đợt thi mới…</option></select>
+        </label>
+        <label>Ngày thi
+          <input id="exam-date" type="date">
+        </label>
+        <label>Ca thi
+          <input id="exam-shift" maxlength="40" placeholder="Ca 1">
+        </label>
+        <label id="exam-session-name-wrap" class="hidden">Tên đợt thi
+          <input id="exam-session-name" maxlength="160" placeholder="Cuối kỳ học kỳ 1">
+        </label>
+        <label id="exam-session-start-wrap" class="hidden">Ngày bắt đầu đợt
+          <input id="exam-session-starts-on" type="date">
         </label>
         <label>Thời gian (phút)
           <input id="exam-duration" type="number" value="90" min="10" max="300">
@@ -312,18 +344,56 @@
         <label>Điểm toàn đề
           <input id="exam-points" type="number" value="10" min="1" max="100">
         </label>
-        <label>Số câu trắc nghiệm
+        <label id="exam-mcq-count-wrap">Số câu trắc nghiệm
           <input id="exam-mcq-count" type="number" value="40" min="1" max="100">
         </label>
-        <label>Số câu tự luận
+        <label id="exam-essay-count-wrap">Số câu tự luận
           <input id="exam-essay-count" type="number" value="2" min="0" max="20">
         </label>
-        <label>Trùng tối đa giữa mã trắc nghiệm
-          <input id="exam-overlap" type="number" value="10" min="0" max="39">
+        <label id="exam-overlap-wrap">Câu chung tối đa giữa mã trong cùng ca
+          <input id="exam-overlap" type="number" value="5" min="0" max="39">
         </label>
+        <label>Số mã đề dự kiến
+          <input id="exam-planned-variants" type="number" value="1" min="1" max="200">
+        </label>
+      </div>
+      <p id="exam-overlap-policy" class="exam-help" aria-live="polite"></p>
+
+      <div class="exam-matrix-section">
+        <details id="exam-chapter-details">
+          <summary>Phân bổ theo chương (nâng cao)</summary>
+          <p class="exam-help">Mặc định hệ thống tự cân bằng giữa các chương. Bỏ chọn để nhập riêng số câu từng chương.</p>
+          <label class="exam-chapter-toggle">
+            <input id="exam-collapse-chapters" type="checkbox" checked>
+            Gộp các chương, để hệ thống tự chọn
+          </label>
+          <div id="exam-chapter-quotas" class="exam-chapter-quotas hidden"></div>
+        </details>
+        <button id="propose-exam-matrix" class="secondary" type="button">Tự phân bổ ma trận 3 chiều</button>
+        <div id="exam-proposed-matrix" class="exam-proposed-matrix hidden"></div>
       </div>
 
       <div class="exam-matrix-section">
+        <details id="exam-hard-unlock-details">
+          <summary>Làm mới kho câu khó</summary>
+          <p class="exam-help">Mở khóa lại các câu khó đã dùng trước đó. Thao tác được ghi vào lịch sử.</p>
+          <div class="exam-grid exam-settings-grid">
+            <label>Nhập lại mã môn để xác nhận
+              <input id="exam-unlock-confirm" maxlength="120" autocomplete="off">
+            </label>
+            <label>Lý do
+              <input id="exam-unlock-reason" maxlength="2000" placeholder="Bổ sung câu hỏi mới vào kho">
+            </label>
+            <label>Người thực hiện
+              <input id="exam-unlock-by" maxlength="120" autocomplete="name">
+            </label>
+          </div>
+          <button id="unlock-hard-bank" class="secondary" type="button">Xác nhận làm mới kho</button>
+          <ul id="exam-hard-unlock-history" class="exam-unlock-history"></ul>
+        </details>
+      </div>
+
+      <div id="exam-mcq-matrix-section" class="exam-matrix-section">
         <h3>Ma trận trắc nghiệm</h3>
         <p class="exam-help">Chia số câu trắc nghiệm theo Bloom và độ khó; mỗi tổng phải khớp số câu đã chọn.</p>
         <div class="exam-quota-groups">
@@ -338,6 +408,9 @@
               </label>
               <label>Vận dụng
                 <input id="exam-mcq-apply" type="number" value="0" min="0">
+              </label>
+              <label>Vận dụng cao
+                <input id="exam-mcq-apply-high" type="number" value="0" min="0">
               </label>
             </div>
           </div>
@@ -359,7 +432,7 @@
         <p id="exam-mcq-matrix-status" class="exam-matrix-status" aria-live="polite"></p>
       </div>
 
-      <div class="exam-matrix-section">
+      <div id="exam-essay-matrix-section" class="exam-matrix-section">
         <h3>Ma trận tự luận</h3>
         <p class="exam-help">Chia số câu tự luận theo Bloom và độ khó.</p>
         <div class="exam-quota-groups">
@@ -409,8 +482,35 @@
       <div id="exam-preview" class="exam-preview hidden"></div>
     </section>
 
+    <section id="exam-history-panel" class="panel exam-history-page">
+      <div class="panel-heading history-page-heading">
+        <div>
+          <p class="eyebrow">EXAM ARCHIVE</p>
+          <h2>Lịch sử mã đề</h2>
+          <p class="muted">Tra cứu theo môn, năm học và đợt thi. Chọn mã đề để xem lại nội dung hoặc đáp án đã lưu.</p>
+        </div>
+        <button id="refresh-exam-history" class="secondary" type="button">↻ Làm mới</button>
+      </div>
+      <div class="history-filters" aria-label="Bộ lọc lịch sử mã đề">
+        <label>Môn học<select id="history-subject-filter"><option value="">Tất cả môn</option></select></label>
+        <label>Năm học<select id="history-year-filter"><option value="">Tất cả năm</option></select></label>
+        <label>Đợt thi<select id="history-session-filter"><option value="">Tất cả đợt</option></select></label>
+        <label class="history-search-label">Tìm mã đề / ca thi<input id="history-search-filter" type="search" placeholder="Ví dụ: 001, ca 2…"></label>
+      </div>
+      <div id="exam-history-summary" class="history-summary" aria-live="polite"></div>
+      <div class="history-layout">
+        <section class="history-list-card" aria-label="Danh sách mã đề">
+          <div class="history-card-heading"><div><h3>Danh sách đề</h3><span id="history-result-count" class="muted"></span></div><span class="history-tree-label">Môn → Năm học → Đợt thi → Mã đề</span></div>
+          <div id="exam-history-tree" class="exam-history-tree"></div>
+        </section>
+        <section id="exam-history-detail" class="exam-preview history-detail hidden" aria-live="polite"></section>
+      </div>
+    </section>
+
     <footer>AI Question Bank <span>•</span> STS + STR • PostgreSQL + pgvector</footer>
-  </main>
+      </main>
+    </div>
+  </div>
 
   <dialog id="duplicate-dialog" class="duplicate-dialog"
           aria-labelledby="duplicate-dialog-title">
@@ -428,6 +528,6 @@
     </div>
   </dialog>
 
-  <script src="app.js?v=exam-layout-4"></script>
+  <script src="app.js?v=exam-history-approved-v1"></script>
 </body>
 </html>

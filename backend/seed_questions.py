@@ -6,8 +6,8 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import SessionLocal, initialize_database
-from app.embeddings import embed
-from app.models import DuplicateCheck, Question, Subject
+from app.embeddings import embed_with_chunks
+from app.models import DuplicateCheck, Question, QuestionEmbeddingChunk, Subject
 from app.text import clean_and_segment
 
 
@@ -54,6 +54,7 @@ def main() -> None:
 
             if question is None:
                 cleaned = clean_and_segment(row["content"])
+                vector, chunks = embed_with_chunks(cleaned)
                 question_fields = dict(
                     content=row["content"],
                     cleaned_content=cleaned,
@@ -62,7 +63,7 @@ def main() -> None:
                     clo=row.get("clo"),
                     bloom=row.get("bloom"),
                     difficulty=row.get("difficulty"),
-                    embedding=embed(cleaned),
+                    embedding=vector,
                     model_name=settings.model_name,
                 )
                 created_at = _parse_datetime(row.get("created_at"))
@@ -71,6 +72,16 @@ def main() -> None:
                 question = Question(**question_fields)
                 session.add(question)
                 session.flush()
+                session.add_all([
+                    QuestionEmbeddingChunk(
+                        question_id=question.id,
+                        chunk_index=index,
+                        token_count=token_count,
+                        embedding=chunk_vector,
+                        model_name=settings.model_name,
+                    )
+                    for index, (chunk_vector, token_count) in enumerate(chunks)
+                ])
                 inserted_questions += 1
             else:
                 skipped_questions += 1
