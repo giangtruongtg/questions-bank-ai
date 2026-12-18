@@ -1,7 +1,21 @@
 from datetime import datetime
+from uuid import uuid4
 
 from pgvector.sqlalchemy import VECTOR
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -35,7 +49,10 @@ class Question(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     cleaned_content: Mapped[str] = mapped_column(Text, nullable=False)
     subject: Mapped[str] = mapped_column(
-        String(120), ForeignKey("subjects.code", ondelete="RESTRICT"), nullable=False, index=True
+        String(120),
+        ForeignKey("subjects.code", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
     )
     subject_info: Mapped[Subject] = relationship()
     chapter: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -55,7 +72,9 @@ class Question(Base):
         ForeignKey("questions.id", ondelete="SET NULL"), nullable=True, index=True
     )
     options: Mapped[list["QuestionOption"]] = relationship(
-        back_populates="question", cascade="all, delete-orphan", order_by="QuestionOption.position"
+        back_populates="question",
+        cascade="all, delete-orphan",
+        order_by="QuestionOption.position",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -98,6 +117,54 @@ class DuplicateCheck(Base):
         ForeignKey("questions.id", ondelete="SET NULL")
     )
     similarity: Mapped[float] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class ExamBatch(Base):
+    __tablename__ = "exam_batches"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    subject: Mapped[str] = mapped_column(
+        String(120),
+        ForeignKey("subjects.code", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    academic_year: Mapped[str] = mapped_column(String(20), nullable=False)
+    blueprint: Mapped[dict] = mapped_column(JSON, nullable=False)
+    overlap_limit_mcq: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    random_seed: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class ExamVariant(Base):
+    __tablename__ = "exam_variants"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "code", name="uq_exam_variant_batch_code"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    batch_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("exam_batches.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    # Snapshot preserves the exact question and answer version used in this exam.
+    question_snapshot: Mapped[list] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
