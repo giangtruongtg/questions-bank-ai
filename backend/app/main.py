@@ -1,6 +1,7 @@
 import logging
 import base64
 import binascii
+import random
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -8,7 +9,7 @@ import secrets
 from typing import Any
 from pydantic import ValidationError
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -22,10 +23,12 @@ from app.database import SessionLocal, initialize_database
 from app.embeddings import embed, embed_many
 from app.errors import AppError
 from app.import_excel import ImportWorkbookError, read_sheet_rows
-from app.models import DuplicateCheck, Question, QuestionOption, Subject
+from app.exam_generator import assign_cell_counts, check_exam_inventory
+from app.models import DuplicateCheck, ExamBatch, ExamVariant, Question, QuestionOption, Subject
 from app.schemas import (
     DuplicateOut,
     DuplicateRequest,
+    ExamBatchCreate,
     MatchOut,
     QuestionCreate,
     QuestionImportCommitRequest,
@@ -340,15 +343,35 @@ def create_subject(payload: SubjectCreate, db: Session = Depends(get_db)) -> Sub
     return subject
 
 
-@app.get("/api/questions", response_model=list[QuestionOut])
+@app.get("/api/questions")
 def list_questions(
     subject: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
-) -> list[Question]:
-    query = select(Question).order_by(Question.created_at.desc()).limit(500)
+) -> dict[str, Any]:
+    query = select(Question)
+    count_query = select(func.count(Question.id))
     if subject is not None and subject.strip():
-        query = query.where(Question.subject == subject.strip())
-    return list(db.scalars(query).all())
+        normalized_subject = subject.strip()
+        query = query.where(Question.subject == normalized_subject)
+        count_query = count_query.where(Question.subject == normalized_subject)
+    total = db.scalar(count_query) or 0
+    questions = list(db.scalars(
+        query.order_by(Question.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all())
+    return {
+        "items": [
+            QuestionOut.model_validate(question).model_dump(mode="json")
+            for question in questions
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+    }
 
 
 @app.post("/api/questions/import/preview")
@@ -569,3 +592,195 @@ def semantic_search(
         "bloom": payload.bloom.value if payload.bloom else None,
     }
     return score_matches(db, vector, filters, preferences, payload.limit)
+
+@app.post("/api/exams/batches", status_code=201)
+def create_exam_batch(
+    payload: ExamBatchCreate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    subject = payload.subject.strip().upper()
+
+    if db.get(Subject, subject) is None:
+        raise AppError(
+            "SUBJECT_NOT_FOUND",
+            "Môn học chưa có trong ngân hàng câu hỏi.",
+            404,
+        )
+
+    questions = list(
+        db.scalars(
+            select(Question).where(Question.subject == subject)
+        ).all()
+    )
+
+    inventory = check_exam_inventory(questions, payload)
+
+    if not inventory["feasible"]:
+        raise AppError(
+            "EXAM_MATRIX_UNAVAILABLE",
+            (
+                f"Chưa đủ câu theo ma trận của môn {subject}. "
+                f"Trắc nghiệm: cần {inventory['mcq_requested']}, "
+                f"xếp được {inventory['mcq_assignable']}; "
+                f"tự luận: cần {inventory['essay_requested']}, "
+                f"xếp được {inventory['essay_assignable']}."
+            ),
+            422,
+        )
+
+    blueprint = payload.model_dump(mode="json")
+
+    batch = ExamBatch(
+        subject=subject,
+        academic_year=payload.academic_year.strip(),
+        blueprint=blueprint,
+        overlap_limit_mcq=payload.overlap_limit_mcq,
+        random_seed=secrets.token_hex(16),
+    )
+
+    db.add(batch)
+    db.commit()
+    db.refresh(batch)
+
+    return {
+        "batch_id": batch.id,
+        "subject": batch.subject,
+        "academic_year": batch.academic_year,
+        "blueprint": blueprint,
+        "inventory": inventory,
+        "variants_created": 0,
+    }
+
+
+@app.post("/api/exams/batches/{batch_id}/variants", status_code=201)
+def create_exam_variant(batch_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    batch = db.get(ExamBatch, batch_id)
+    if batch is None:
+        raise AppError("EXAM_BATCH_NOT_FOUND", "Không tìm thấy đợt đề.", 404)
+
+    blueprint = batch.blueprint
+    questions = list(db.scalars(
+        select(Question).where(Question.subject == batch.subject)
+    ).all())
+    mcq = [q for q in questions if q.question_type == "MULTIPLE_CHOICE"]
+    essay = [q for q in questions if q.question_type == "ESSAY"]
+
+    def allocate(items: list[Question], bloom: dict, difficulty: dict) -> dict[tuple[str, str], int]:
+        allocation = assign_cell_counts(items, bloom, difficulty)
+        if allocation is None:
+            raise AppError(
+                "EXAM_INVENTORY_CHANGED",
+                "Kho câu hỏi đã thay đổi sau khi tạo đợt. Hãy kiểm tra lại ma trận.",
+                409,
+            )
+        return allocation
+
+    mcq_cells = allocate(mcq, blueprint["mcq_bloom"], blueprint["mcq_difficulty"])
+    essay_cells = allocate(essay, blueprint["essay_bloom"], blueprint["essay_difficulty"])
+
+    previous = list(db.scalars(
+        select(ExamVariant).where(ExamVariant.batch_id == batch.id)
+    ).all())
+    previous_sets = [
+        {item["question_id"] for item in variant.question_snapshot}
+        for variant in previous
+    ]
+    previously_used = set().union(*previous_sets) if previous_sets else set()
+    rng = random.Random(f"{batch.random_seed}:{len(previous)}:{secrets.token_hex(8)}")
+
+    def choose(items: list[Question], cells: dict[tuple[str, str], int], enforce_overlap: bool) -> list[Question]:
+        pools: dict[tuple[str, str], list[Question]] = {}
+        for question in items:
+            cell = (question.bloom, question.difficulty)
+            if cell in cells:
+                pools.setdefault(cell, []).append(question)
+
+        best: list[Question] = []
+        best_overlap = float("inf")
+        for _ in range(500):
+            chosen: list[Question] = []
+            for cell, count in cells.items():
+                candidates = pools.get(cell, []).copy()
+                rng.shuffle(candidates)
+                candidates.sort(key=lambda question: question.id in previously_used)
+                chosen.extend(candidates[:count])
+            if len(chosen) != sum(cells.values()):
+                continue
+
+            ids = {question.id for question in chosen}
+            overlaps = [len(ids & prior) for prior in previous_sets]
+            maximum_overlap = max(overlaps, default=0)
+            if maximum_overlap < best_overlap:
+                best, best_overlap = chosen, maximum_overlap
+            if not enforce_overlap or maximum_overlap <= batch.overlap_limit_mcq:
+                return chosen
+
+        if not best:
+            raise AppError("EXAM_SELECTION_FAILED", "Không thể xếp câu theo ma trận.", 409)
+        if enforce_overlap:
+            raise AppError(
+                "EXAM_OVERLAP_LIMIT_REACHED",
+                f"Không thể sinh mã mới mà trùng quá {batch.overlap_limit_mcq} câu với mã đã có. Hãy tăng giới hạn trùng hoặc kiểm tra kho.",
+                409,
+            )
+        return best
+
+    selected = choose(mcq, mcq_cells, True) + choose(essay, essay_cells, False)
+    rng.shuffle(selected)
+    code = f"{len(previous) + 1:03d}"
+    snapshot: list[dict[str, Any]] = []
+    student_questions: list[dict[str, Any]] = []
+    answer_key: list[dict[str, Any]] = []
+
+    for number, question in enumerate(selected, start=1):
+        options = list(question.options)
+        rng.shuffle(options)
+        option_records = [
+            {"label": chr(65 + index), "content": option.content, "is_correct": option.is_correct}
+            for index, option in enumerate(options)
+        ]
+        correct = next((item["label"] for item in option_records if item["is_correct"]), None)
+        snapshot_item = {
+            "question_id": question.id,
+            "number": number,
+            "question_type": question.question_type,
+            "content": question.content,
+            "options": option_records,
+            "correct_option": correct,
+            "answer": question.answer,
+        }
+        snapshot.append(snapshot_item)
+        student_questions.append({
+            "number": number,
+            "question_type": question.question_type,
+            "content": question.content,
+            "options": [
+                {"label": item["label"], "content": item["content"]}
+                for item in option_records
+            ],
+        })
+        answer_key.append({
+            "number": number,
+            "answer": correct if question.question_type == "MULTIPLE_CHOICE" else question.answer,
+        })
+
+    variant = ExamVariant(
+        batch_id=batch.id,
+        code=code,
+        question_snapshot=snapshot,
+    )
+    db.add(variant)
+    db.commit()
+
+    subject_info = db.get(Subject, batch.subject)
+    return {
+        "variant_id": variant.id,
+        "code": code,
+        "subject": subject_info.name if subject_info else batch.subject,
+        "academic_year": batch.academic_year,
+        "duration_minutes": blueprint["duration_minutes"],
+        "total_points": blueprint["total_points"],
+        "question_count": len(student_questions),
+        "student_questions": student_questions,
+        "answer_key": answer_key,
+    }

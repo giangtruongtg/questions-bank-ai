@@ -176,3 +176,65 @@ class MatchOut(QuestionOut):
 class DuplicateOut(BaseModel):
     threshold: float
     matches: list[MatchOut]
+
+
+class ExamBatchCreate(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    academic_year: str = Field(min_length=4, max_length=20)
+
+    mcq_count: int = Field(default=40, ge=1, le=100)
+    mcq_bloom: dict[Bloom, int] = Field(
+        default_factory=lambda: {
+            Bloom.REMEMBER: 14,
+            Bloom.UNDERSTAND: 26,
+        }
+    )
+    mcq_difficulty: dict[Difficulty, int] = Field(
+        default_factory=lambda: {
+            Difficulty.EASY: 11,
+            Difficulty.MEDIUM: 29,
+        }
+    )
+
+    essay_count: int = Field(default=2, ge=0, le=20)
+    essay_bloom: dict[Bloom, int] = Field(
+        default_factory=lambda: {
+            Bloom.APPLY: 1,
+            Bloom.UNDERSTAND: 1,
+        }
+    )
+    essay_difficulty: dict[Difficulty, int] = Field(
+        default_factory=lambda: {
+            Difficulty.MEDIUM: 2,
+        }
+    )
+
+    overlap_limit_mcq: int = Field(default=10, ge=0, le=100)
+    duration_minutes: int = Field(default=90, ge=10, le=300)
+    total_points: float = Field(default=10, gt=0, le=100)
+
+    @field_validator(
+        "mcq_bloom",
+        "mcq_difficulty",
+        "essay_bloom",
+        "essay_difficulty",
+    )
+    @classmethod
+    def quota_values_must_be_nonnegative(cls, value: dict[Enum, int]) -> dict[Enum, int]:
+        if any(count < 0 for count in value.values()):
+            raise ValueError("Số lượng trong ma trận không được âm.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_exam_matrix(self) -> "ExamBatchCreate":
+        if sum(self.mcq_bloom.values()) != self.mcq_count:
+            raise ValueError("Tổng phân bổ Bloom trắc nghiệm phải bằng mcq_count.")
+        if sum(self.mcq_difficulty.values()) != self.mcq_count:
+            raise ValueError("Tổng phân bổ độ khó trắc nghiệm phải bằng mcq_count.")
+        if sum(self.essay_bloom.values()) != self.essay_count:
+            raise ValueError("Tổng phân bổ Bloom tự luận phải bằng essay_count.")
+        if sum(self.essay_difficulty.values()) != self.essay_count:
+            raise ValueError("Tổng phân bổ độ khó tự luận phải bằng essay_count.")
+        if self.overlap_limit_mcq >= self.mcq_count:
+            raise ValueError("Số câu trùng tối đa phải nhỏ hơn số câu trắc nghiệm.")
+        return self
