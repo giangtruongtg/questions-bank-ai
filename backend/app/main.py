@@ -67,6 +67,11 @@ from app.schemas import (
 )
 from app.text import clean_and_segment
 
+def is_template_question(content: str) -> bool:
+    normalized = " ".join((content or "").split()).casefold()
+    return normalized.startswith("về nội dung «") and "mô tả nào phù hợp" in normalized
+
+
 
 logger = logging.getLogger(__name__)
 MAX_IMPORT_BYTES = 20 * 1024 * 1024
@@ -474,6 +479,16 @@ def create_subject(payload: SubjectCreate, db: Session = Depends(get_db)) -> Sub
     return subject
 
 
+@app.get("/api/quality/questions")
+def question_quality_summary(subject: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    query = select(Question.id, Question.content)
+    if subject and subject.strip():
+        query = query.where(Question.subject == subject.strip())
+    rows = db.execute(query).all()
+    flagged = [row.id for row in rows if is_template_question(row.content)]
+    return {"total": len(rows), "template_count": len(flagged), "question_ids": flagged}
+
+
 @app.get("/api/questions")
 def list_questions(
     subject: str | None = None,
@@ -859,6 +874,8 @@ def propose_exam_matrix(
         Question.subject == subject,
         Question.question_type == payload.question_type.value,
     )).all())
+    if payload.exclude_templates:
+        questions = [q for q in questions if not is_template_question(q.content)]
     key_by_id = overlap_keys(questions)
     chapter_labels = (
         {" ".join(key.split()).casefold(): " ".join(key.split()) for key in payload.chapters}
@@ -1005,6 +1022,8 @@ def _create_v2_exam_batch(payload: ExamBatchV2Create, db: Session) -> dict[str, 
     questions = list(db.scalars(
         select(Question).where(Question.subject == subject).order_by(Question.id)
     ).all())
+    if payload.exclude_templates:
+        questions = [q for q in questions if not is_template_question(q.content)]
     keys_by_id = overlap_keys(questions)
     inventory: dict[str, list[dict[str, Any]]] = {"mcq": [], "essay": []}
     saved_plans: dict[str, dict[str, Any]] = {}
@@ -1095,6 +1114,7 @@ def _create_v2_exam_batch(payload: ExamBatchV2Create, db: Session) -> dict[str, 
     }
     blueprint = {
         "version": 2,
+        "exclude_templates": payload.exclude_templates,
         **saved_plans,
         "duration_minutes": payload.duration_minutes,
         "total_points": payload.total_points,
@@ -1133,6 +1153,8 @@ def _create_v2_exam_variant(batch: ExamBatch, db: Session) -> dict[str, Any]:
     questions = list(db.scalars(
         select(Question).where(Question.subject == batch.subject).order_by(Question.id)
     ).all())
+    if blueprint.get("exclude_templates", False):
+        questions = [q for q in questions if not is_template_question(q.content)]
     question_by_id = {question.id: question for question in questions}
     key_by_id = overlap_keys(questions)
     needs: dict[tuple[str, Cell], int] = {}
@@ -2269,3 +2291,85 @@ def get_exam_variant(
             "answer": item.get("correct_option") if item.get("question_type") == "MULTIPLE_CHOICE" else item.get("answer"),
         } for item in items]
     return response
+
+# Read-only dashboard aggregates for the workspace overview.
+@app.get("/api/dashboard/overview")
+def dashboard_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
+    subject_rows = db.execute(
+        select(Subject.code, Subject.name, func.count(Question.id))
+        .outerjoin(Question, Question.subject == Subject.code)
+        .group_by(Subject.code, Subject.name)
+        .order_by(Subject.name)
+    ).all()
+    correct_option = Question.options.any(QuestionOption.is_correct.is_(True))
+    missing = (
+        ((Question.question_type == "MULTIPLE_CHOICE") & ~correct_option)
+        | ((Question.question_type == "ESSAY") &
+           (func.length(func.trim(func.coalesce(Question.answer, ""))) == 0))
+    )
+    question_count = db.scalar(select(func.count(Question.id))) or 0
+    missing_count = db.scalar(select(func.count(Question.id)).where(missing)) or 0
+    grouped_count = db.scalar(
+        select(func.count(Question.id)).where(Question.clone_group_id.is_not(None))
+    ) or 0
+    exam_count = db.scalar(select(func.count(ExamVariant.id))) or 0
+    recent_questions = db.execute(
+        select(Question.id, Question.content, Subject.name, Question.created_at)
+        .join(Subject, Subject.code == Question.subject)
+        .order_by(Question.created_at.desc(), Question.id.desc()).limit(5)
+    ).all()
+    recent_exams = db.execute(
+        select(ExamVariant.id, ExamVariant.code, Subject.name, ExamVariant.created_at)
+        .join(ExamBatch, ExamBatch.id == ExamVariant.batch_id)
+        .join(Subject, Subject.code == ExamBatch.subject)
+        .order_by(ExamVariant.created_at.desc(), ExamVariant.id.desc()).limit(5)
+    ).all()
+    return {
+        "question_count": question_count,
+        "subject_count": len(subject_rows),
+        "exam_count": exam_count,
+        "missing_answers": missing_count,
+        "grouped_questions": grouped_count,
+        "subjects": [{"code": c, "name": n, "count": k} for c, n, k in subject_rows],
+        "recent_questions": [
+            {"id": i, "content": c, "subject_name": n, "created_at": t}
+            for i, c, n, t in recent_questions
+        ],
+        "recent_exams": [
+            {"id": i, "code": c, "subject_name": n, "created_at": t}
+            for i, c, n, t in recent_exams
+        ],
+    }
+@app.get("/api/dashboard/review")
+def dashboard_review(
+    kind: str = Query(..., pattern="^(missing|grouped)$"),
+    page: int = Query(1, ge=1),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    correct_option = Question.options.any(QuestionOption.is_correct.is_(True))
+    missing = (
+        ((Question.question_type == "MULTIPLE_CHOICE") & ~correct_option)
+        | ((Question.question_type == "ESSAY") &
+           (func.length(func.trim(func.coalesce(Question.answer, ""))) == 0))
+    )
+    condition = missing if kind == "missing" else Question.clone_group_id.is_not(None)
+    total = db.scalar(select(func.count(Question.id)).where(condition)) or 0
+    rows = db.execute(
+        select(Question.id, Question.content, Subject.name)
+        .join(Subject, Subject.code == Question.subject)
+        .where(condition)
+        .order_by(Question.created_at.desc(), Question.id.desc())
+        .offset((page - 1) * 20).limit(20)
+    ).all()
+    return {
+        "items": [{"id": i, "content": c, "subject_name": n} for i, c, n in rows],
+        "total_pages": (total + 19) // 20,
+    }
+
+
+@app.get("/api/dashboard/questions/{question_id}")
+def dashboard_question_detail(question_id: int, db: Session = Depends(get_db)) -> QuestionOut:
+    question = db.get(Question, question_id)
+    if question is None:
+        raise AppError("QUESTION_NOT_FOUND", "Không tìm thấy câu hỏi.", 404)
+    return QuestionOut.model_validate(question)

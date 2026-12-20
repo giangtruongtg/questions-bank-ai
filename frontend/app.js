@@ -145,11 +145,13 @@ async function loadSubjects() {
   document.getElementById('search-subject').innerHTML =
     '<option value="">Tất cả môn</option>' + options;
 
+  document.getElementById('bank-subject').innerHTML = '<option value="">Tất cả môn</option>' + options;
   const examSubject = document.getElementById('exam-subject');
   if (examSubject) {
     examSubject.innerHTML = subjects.map((subject) =>
       `<option value="${escapeHtml(subject.code)}">${escapeHtml(subject.code)} · ${escapeHtml(subject.name)}</option>`
     ).join('');
+    updateQualityNote();
   }
 }
 
@@ -183,11 +185,11 @@ async function loadSearchMetadata() {
   const query = code ? `?subject=${encodeURIComponent(code)}` : '';
   const metadata = await apiRequest(`/metadata${query}`);
 
-  document.getElementById('search-chapter-options').innerHTML = metadata.chapters
+  document.getElementById('search-chapter-options').innerHTML = '<option value="">Tất cả chương</option>' + metadata.chapters
     .map((value) => `<option value="${escapeHtml(value)}"></option>`)
     .join('');
 
-  document.getElementById('search-clo-options').innerHTML = metadata.clos
+  document.getElementById('search-clo-options').innerHTML = '<option value="">Tất cả CLO</option>' + metadata.clos
     .map((value) => `<option value="${escapeHtml(value)}"></option>`)
     .join('');
 }
@@ -251,7 +253,7 @@ function updateQuestionTypeFields() {
 questionType.addEventListener('change', updateQuestionTypeFields);
 updateQuestionTypeFields();
 
-function questionCard(question, showScores = true) {
+function questionCard(question, showScores = true, detailEnabled = false) {
   const metadata = [
     question.subject_name || question.subject,
     question.chapter,
@@ -271,18 +273,20 @@ function questionCard(question, showScores = true) {
             ? 'score-medium'
             : 'score-low'
       }">
-        STS ${(question.similarity * 100).toFixed(1)}% ·
-        STR ${(question.relevance * 100).toFixed(1)}%
+        Tương đồng ${(question.similarity * 100).toFixed(1)}% ·
+        Hạng kết hợp ${(question.relevance * 100).toFixed(1)}%
       </span>`
     : '';
 
   return `
-    <article class="result compact-result">
+    <article ${detailEnabled && new URLSearchParams(location.search).get("embedded") === "1" ? `class="result compact-result question-clickable" role="button" tabindex="0" data-review-id="${Number(question.id)}"` : `class="result compact-result"`}>
       <div class="result-top">
         <div class="chips">${chips}</div>
         ${score}
       </div>
       <p>${escapeHtml(question.content)}</p>
+      ${String(question.content).trim().toLocaleLowerCase('vi').startsWith('về nội dung «') && String(question.content).toLocaleLowerCase('vi').includes('mô tả nào phù hợp') ? '<span class="quality-flag">Cần rà soát câu theo khuôn</span>' : ''}
+      ${detailEnabled && new URLSearchParams(location.search).get("embedded") === "1" ? `<span class="question-detail-button">Xem đáp án và chi tiết →</span>` : ""}
     </article>
   `;
 }
@@ -531,7 +535,7 @@ async function refreshQuestionBank() {
   try {
     list.innerHTML = '<div class="empty">Đang tải ngân hàng câu hỏi…</div>';
     const result = await apiRequest(
-      `/questions?page=${bankPage}&page_size=${BANK_PAGE_SIZE}`,
+      `/questions?page=${bankPage}&page_size=${BANK_PAGE_SIZE}&subject=${encodeURIComponent(document.getElementById('bank-subject').value)}`,
     );
     const questions = result.items || [];
     const totalPages = Math.max(1, result.total_pages || 1);
@@ -540,7 +544,7 @@ async function refreshQuestionBank() {
       return refreshQuestionBank();
     }
     list.innerHTML = questions.length
-      ? questions.map((question) => questionCard(question, false)).join('')
+      ? questions.map((question) => questionCard(question, false, true)).join('')
       : '<div class="empty">Chưa có câu hỏi. Hãy thêm câu đầu tiên.</div>';
     count.textContent = Number(result.total || 0).toLocaleString('vi-VN');
     pageStatus.textContent = `Trang ${bankPage} / ${totalPages} · hiện ${questions.length} câu`;
@@ -589,7 +593,7 @@ async function findTopK(formData) {
     body: JSON.stringify({
       query: formData.content,
       subject: formData.subject,
-      limit: 50,
+      limit: SEARCH_LIMIT,
     }),
   });
 }
@@ -787,7 +791,7 @@ searchForm.addEventListener('submit', async (event) => {
           <p><strong>Từ khóa:</strong> ${escapeHtml(formData.query)}</p>
           <p><strong>Bộ lọc:</strong> ${activeFilters.length ? escapeHtml(activeFilters.join(' · ')) : 'Không có'}</p>
           <p>${questions.length} câu gần nghĩa nhất</p>
-        </div>${questions.map((question) => questionCard(question)).join('')}`
+        </div>${questions.map((question) => questionCard(question, true, true)).join('')}`
       : '<div class="empty">Không tìm thấy câu hỏi phù hợp.</div>';
     document.getElementById('print-search-results').disabled = questions.length === 0;
   } catch (error) {
@@ -1245,7 +1249,7 @@ async function renderExamSessions() {
   if (subject) {
     sessions = await apiRequest(`/exams/sessions?subject=${encodeURIComponent(subject)}`);
   }
-  select.innerHTML = `<option value="">Không liên kết đợt (bỏ qua cooldown câu khó)</option>
+  select.innerHTML = `<option value="">Không liên kết đợt</option>
     ${sessions.map((session) => `<option value="${escapeHtml(session.id)}">${escapeHtml(session.name)} · ${escapeHtml(session.academic_year)} · ${escapeHtml(session.starts_on)}</option>`).join('')}
     <option value="__new__">Tạo đợt thi mới…</option>`;
   if ([...select.options].some((option) => option.value === priorValue)) select.value = priorValue;
@@ -1322,6 +1326,7 @@ async function requestExamMatrix(questionType, total, chapters, bloom, difficult
     body: JSON.stringify({
       subject: document.getElementById('exam-subject').value,
       question_type: questionType,
+      exclude_templates: document.getElementById('exclude-templates').checked,
       total,
       exam_total: (() => {
         const payload = buildExamPayload();
@@ -1557,7 +1562,7 @@ document.getElementById('create-exam-batch').addEventListener('click', async () 
     let sessionId = document.getElementById('exam-session-select').value || null;
     if (sessionId === '__new__') {
       const name = document.getElementById('exam-session-name').value.trim();
-      const startsOn = document.getElementById('exam-session-starts-on').value;
+      const startsOn = readExamDate('exam-session-starts-on');
       if (!name || !startsOn) throw new Error('Nhập tên và ngày bắt đầu của đợt thi.');
       const session = await apiRequest('/exams/sessions', {
         method: 'POST',
@@ -1576,12 +1581,13 @@ document.getElementById('create-exam-batch').addEventListener('click', async () 
       subject: payload.subject,
       academic_year: payload.academic_year,
       session_id: sessionId,
-      exam_date: document.getElementById('exam-date').value || null,
+      exam_date: readExamDate('exam-date') || null,
       shift_label: document.getElementById('exam-shift').value.trim() || null,
       duration_minutes: payload.duration_minutes,
       total_points: payload.total_points,
       overlap_limit: payload.overlap_limit_mcq,
       planned_variants: examNumber('exam-planned-variants'),
+      exclude_templates: document.getElementById('exclude-templates').checked,
       mcq: { count: payload.mcq_count, cells: mcqCells },
       essay: { count: payload.essay_count, cells: essayCells },
     };
@@ -1706,3 +1712,59 @@ async function initializeApp() {
 }
 
 initializeApp();
+
+
+function readExamDate(id) {
+  const input = document.getElementById(id);
+  const value = input.value.trim();
+  if (!value) return '';
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+  if (!match) throw new Error('Nhập ngày theo định dạng dd/mm/yyyy.');
+  const [, day, month, year] = match;
+  const date = new Date(Number(year), Number(month) - 1, Number(day));
+  if (date.getFullYear() !== Number(year) || date.getMonth() + 1 !== Number(month) || date.getDate() !== Number(day))
+    throw new Error('Ngày đã nhập không hợp lệ.');
+  return year + '-' + month + '-' + day;
+}
+document.getElementById('bank-subject').addEventListener('change', () => {
+  bankPage = 1;
+  refreshQuestionBank();
+});
+function updateLiveExamSummary() {
+  const mcq = selectedExamType('mcq') ? examNumber('exam-mcq-count') : 0;
+  const essay = selectedExamType('essay') ? examNumber('exam-essay-count') : 0;
+  document.getElementById('exam-live-summary').textContent =
+    (mcq + essay) + ' câu · ' + examNumber('exam-points') + ' điểm · ' + examNumber('exam-planned-variants') + ' mã đề';
+}
+async function updateQualityNote() {
+  const subject = document.getElementById('exam-subject').value;
+  const note = document.getElementById('exam-quality-note');
+  if (!subject) return;
+  try {
+    const result = await apiRequest('/quality/questions?subject=' + encodeURIComponent(subject));
+    if (document.getElementById('exam-subject').value !== subject) return;
+    note.textContent = result.template_count.toLocaleString('vi-VN') + ' / ' +
+      result.total.toLocaleString('vi-VN') + ' câu theo khuôn. Hãy rà soát nội dung trước khi dùng.';
+  } catch {
+    note.textContent = 'Chưa tải được thống kê chất lượng câu hỏi.';
+  }
+}
+document.getElementById('exam-subject').addEventListener('change', updateQualityNote);
+document.getElementById('exam-panel').addEventListener('input', updateLiveExamSummary);
+document.getElementById('exam-panel').addEventListener('change', updateLiveExamSummary);
+updateLiveExamSummary();
+updateQualityNote();
+
+
+
+document.getElementById('subject-select').addEventListener('change', () => {
+  const option = subjectSelect.selectedOptions[0];
+  if (option?.value) selectSubject({ code: option.value, name: option.dataset.name });
+});
+
+
+document.getElementById('exclude-templates').addEventListener('change', () => {
+  activeExamBatchId = null;
+  document.getElementById('generate-exam-variant').disabled = true;
+  document.getElementById('exam-batch-info').textContent = 'Hãy kiểm tra kho và tạo lại đợt với lựa chọn mới.';
+});

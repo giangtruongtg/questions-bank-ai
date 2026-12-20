@@ -820,3 +820,39 @@ body[data-active-panel="exam-history-panel"] #exam-history-panel.panel { margin-
     padding-right: 0;
   }
 }
+
+.question-detail-button{margin-top:8px;padding:6px 10px;border:1px solid #c4d9ee;border-radius:8px;background:#eaf3ff;color:#235c97;font:600 12px 'Segoe UI',Arial,sans-serif;cursor:pointer}.question-detail-button:hover{background:#dcecff}
+
+.question-clickable{cursor:pointer;transition:border-color .15s,box-shadow .15s}.question-clickable:hover,.question-clickable:focus-visible{border-color:#7ba7d7;box-shadow:0 3px 14px #225c981f;outline:2px solid transparent}.question-clickable:focus-visible{outline-color:#78a9e0}.question-clickable .question-detail-button{display:inline-block;font-size:12px}
+
+
+body.embedded { overflow: visible; }
+body.embedded .app-main { overflow: visible; }
+body.embedded .panel.active { padding: clamp(16px, 2.3vw, 30px) !important; margin: 0 !important; background: #f8fbff !important; border: 1px solid #cbdced !important; border-radius: 16px !important; }
+body.embedded .panel-heading { margin: 0 0 20px; gap: 12px; flex-wrap: wrap; }
+body.embedded .panel-heading h2 { font-size: 25px; }
+body.embedded .muted, body.embedded .exam-help, body.embedded .chip { color: #425b75; font-size: 13px; }
+body.embedded .eyebrow { color: #365f88; font-size: 11px; }
+body.embedded #bank-list, body.embedded #search-results, body.embedded .exam-history-tree { height: auto; min-height: 0; max-height: none; overflow: visible; padding: 0; }
+body.embedded .bank-filter { display: grid; max-width: 360px; gap: 5px; color: #29445f; font-weight: 600; }
+body.embedded .result p { font-size: 15px; color: #243b53; }
+body.embedded .subject-step .fields { align-items: end; }
+body.embedded #use-subject { width: auto; align-self: end; min-height: 42px; }
+body.embedded .secondary:disabled { opacity: .65; cursor: not-allowed; }
+body.embedded .quality-check { padding: 12px; margin-bottom: 16px; background: #e8f2ff; border: 1px solid #c8dcef; border-radius: 10px; }
+body.embedded .quality-check label { font-weight: 650; color: #244c77; }
+body.embedded .exam-actions { position: sticky; bottom: 0; z-index: 2; background: #f1f7ff; border: 1px solid #cbdced; border-radius: 10px; padding: 10px; flex-wrap: wrap; }
+.exam-live-summary { margin: 0 auto 0 0; color: #254668; font-weight: 700; }
+
+
+
+.quality-flag { display: inline-block; margin: 4px 0; padding: 3px 8px; background: #fff0d8; color: #754608; border-radius: 7px; font-size: 12px; font-weight: 650; }
+body.embedded input::placeholder { color: #566b80; opacity: 1; }
+
+
+body.embedded .hidden { display: none !important; }
+body.embedded .metadata-line { color: #435b73; font-size: 13px; font-weight: 600; }
+body.embedded .bank-filter select { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid #b8cce1; border-radius: 9px; background: white; color: #243e59; font: inherit; }
+body.embedded .exam-actions { display: none; }
+body.embedded .subject-step .fields { grid-template-columns: minmax(0, 360px) max-content; }
+@media (max-width: 600px) { body.embedded .subject-step .fields { grid-template-columns: 1fr; } }
