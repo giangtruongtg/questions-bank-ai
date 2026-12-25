@@ -36,7 +36,7 @@
         <h2>Đăng nhập</h2>
         <p class="intro">Nhập thông tin tài khoản do quản trị viên cấp.</p>
 
-        <form>
+        <form id="login-form">
           <label for="username">Email hoặc tên đăng nhập</label>
           <div class="input-wrap">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -65,8 +65,8 @@
               <span>Ghi nhớ tài khoản</span>
             </label>
           </div>
-
-          <button class="submit-button" type="button">
+          <p id="login-error" role="alert" style="color:#b91c1c;font-size:14px;min-height:20px;margin:8px 0;"></p>
+          <button class="submit-button" type="submit">
             Đăng nhập <span>→</span>
           </button>
         </form>
@@ -80,5 +80,32 @@
       <footer>© 2026 Question Bank AI · Hệ thống nội bộ</footer>
     </section>
   </main>
+  <script src="auth-client.js"></script>
+  <script>
+    const form = document.getElementById("login-form");
+    const errEl = document.getElementById("login-error");
+    const btn = form.querySelector('button[type="submit"]');
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errEl.textContent = "";
+      btn.disabled = true;
+
+      const username = form.username.value.trim();
+      const password = form.password.value;
+      const remember = form.remember.checked;
+
+      try {
+        const data = await window.AuthClient.login(username, password, remember);
+        // Lưu thông tin hiển thị tối thiểu (KHÔNG lưu token vào localStorage)
+        sessionStorage.setItem("lms_user", JSON.stringify(data.user));
+        window.location.href = "index.html#dashboard";
+      } catch (err) {
+        errEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
 </body>
 </html>

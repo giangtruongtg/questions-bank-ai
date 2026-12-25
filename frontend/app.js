@@ -38,7 +38,8 @@ async function apiRequest(path, { timeoutMs = 15000, ...options } = {}) {
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(`${API_BASE}${path}`, {
+    const fetcher = window.AuthClient ? window.AuthClient.authFetch.bind(window.AuthClient) : fetch;
+    const response = await fetcher(`${API_BASE}${path}`, {
       ...options,
       signal: controller.signal,
       headers: {
@@ -528,9 +529,6 @@ document.getElementById('commit-question-import').addEventListener('click', asyn
 async function refreshQuestionBank() {
   const list = document.getElementById('bank-list');
   const count = document.getElementById('total-count');
-  const pageStatus = document.getElementById('bank-page-status');
-  const previousButton = document.getElementById('bank-prev');
-  const nextButton = document.getElementById('bank-next');
 
   try {
     list.innerHTML = '<div class="empty">Đang tải ngân hàng câu hỏi…</div>';
@@ -547,22 +545,36 @@ async function refreshQuestionBank() {
       ? questions.map((question) => questionCard(question, false, true)).join('')
       : '<div class="empty">Chưa có câu hỏi. Hãy thêm câu đầu tiên.</div>';
     count.textContent = Number(result.total || 0).toLocaleString('vi-VN');
-    pageStatus.textContent = `Trang ${bankPage} / ${totalPages} · hiện ${questions.length} câu`;
-    previousButton.disabled = bankPage <= 1;
-    nextButton.disabled = bankPage >= totalPages;
+    renderBankPagination(totalPages, questions.length);
   } catch (error) {
     list.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
   }
 }
 
-document.getElementById('bank-prev').addEventListener('click', () => {
-  if (bankPage <= 1) return;
-  bankPage -= 1;
-  refreshQuestionBank();
-});
+function renderBankPagination(totalPages, visibleCount) {
+  const pages = new Set([1, totalPages]);
+  for (let page = Math.max(1, bankPage - 2); page <= Math.min(totalPages, bankPage + 2); page += 1) pages.add(page);
+  const orderedPages = [...pages].sort((a, b) => a - b);
+  const pageButtons = [];
+  orderedPages.forEach((page, index) => {
+    if (index > 0 && page - orderedPages[index - 1] > 1) pageButtons.push('<span class="pagination-ellipsis" aria-hidden="true">…</span>');
+    const current = page === bankPage;
+    pageButtons.push(`<button class="page-number ${current ? 'current' : ''}" type="button" data-bank-page="${page}" aria-label="Chuyển đến trang ${page}" ${current ? 'aria-current="page"' : ''}>${page}</button>`);
+  });
+  const markup = `<button class="secondary pagination-arrow" type="button" data-bank-page="${bankPage - 1}" aria-label="Trang trước" ${bankPage <= 1 ? 'disabled' : ''}>‹</button><div class="pagination-pages">${pageButtons.join('')}</div><span class="pagination-status" aria-live="polite">Trang ${bankPage} / ${totalPages} · hiện ${visibleCount} câu</span><button class="secondary pagination-arrow" type="button" data-bank-page="${bankPage + 1}" aria-label="Trang sau" ${bankPage >= totalPages ? 'disabled' : ''}>›</button>`;
+  document.getElementById('bank-pagination-top').innerHTML = markup;
+  document.getElementById('bank-pagination-bottom').innerHTML = markup;
+}
 
-document.getElementById('bank-next').addEventListener('click', () => {
-  bankPage += 1;
+document.getElementById('bank-panel').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-bank-page]');
+  if (!button || button.disabled) return;
+  const requestedPage = Number(button.dataset.bankPage);
+  if (!Number.isInteger(requestedPage) || requestedPage < 1 || requestedPage === bankPage) return;
+  bankPage = requestedPage;
+  const list = document.getElementById('bank-list');
+  list.scrollTop = 0;
+  list.scrollIntoView({ behavior: 'smooth', block: 'start' });
   refreshQuestionBank();
 });
 

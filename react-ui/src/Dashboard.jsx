@@ -19,7 +19,7 @@ export function Dashboard() {
     setLoading(true);setError(false);
     try {
       const url=location.protocol+'//'+location.hostname+':8000/api/dashboard/overview';
-      const response=await fetch(url,{signal:controller.signal});
+      const response=await window.AuthClient.authFetch(url,{signal:controller.signal});
       if(!response.ok)throw Error('load');
       const result=await response.json();
       if(!controller.signal.aborted)setData(result);

@@ -287,12 +287,9 @@
       <label class="bank-filter">Lọc theo môn học
         <select id="bank-subject"><option value="">Tất cả môn</option></select>
       </label>
+      <nav id="bank-pagination-top" class="bank-pagination" aria-label="Phân trang ngân hàng câu hỏi"></nav>
       <div id="bank-list" class="results"></div>
-      <div class="bank-pagination" aria-label="Phân trang ngân hàng câu hỏi">
-        <button id="bank-prev" class="secondary" type="button" disabled>← Trang trước</button>
-        <span id="bank-page-status" aria-live="polite">Trang 1 / 1</span>
-        <button id="bank-next" class="secondary" type="button" disabled>Trang sau →</button>
-      </div>
+      <nav id="bank-pagination-bottom" class="bank-pagination" aria-label="Phân trang ngân hàng câu hỏi"></nav>
     </section>
 
     <section id="exam-panel" class="panel">
@@ -532,6 +529,7 @@
     </div>
   </dialog>
 
+  <script src="auth-client.js"></script>
   <script src="app.js?v=search-limit-v6"></script>
 </body>
 </html>

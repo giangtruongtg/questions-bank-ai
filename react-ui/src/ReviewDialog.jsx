@@ -25,7 +25,7 @@ export function ReviewDialog({initialKind,initialId,onClose}) {
     const controller=new AbortController();
     setLoading(true);setError(false);setDetail(null);
     const path=id?'/questions/'+id:'/review?kind='+kind+'&page='+page;
-    fetch(base()+path,{signal:controller.signal}).then(r=>{if(!r.ok)throw Error();return r.json()})
+    window.AuthClient.authFetch(base()+path,{signal:controller.signal}).then(r=>{if(!r.ok)throw Error();return r.json()})
       .then(data=>{if(!controller.signal.aborted){if(id)setDetail(data);else setList(data)}})
       .catch(()=>{if(!controller.signal.aborted)setError(true)})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false)});

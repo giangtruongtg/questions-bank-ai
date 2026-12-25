@@ -422,14 +422,12 @@ main { max-width: 1060px; margin: auto; padding: 40px 24px 20px; }
 .import-row-select { display: flex; align-items: center; gap: 9px; color: #31445c; font-size: 12px; }
 .import-row-select input { width: 16px; height: 16px; accent-color: #24568b; }
 .import-row-select span { margin-left: auto; color: #718097; font-size: 11px; }
-.bank-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  margin-top: 14px;
-}
-.bank-pagination span { color: #526276; font-size: 13px; font-weight: 600; }
+.bank-pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px; margin: 12px 0; }
+.pagination-pages { display: flex; align-items: center; gap: 4px; }
+.bank-pagination .page-number, .bank-pagination .pagination-arrow { display: inline-grid; min-width: 34px; height: 34px; place-items: center; padding: 0 8px; font-size: 12px; }
+.bank-pagination .page-number.current { border-color: #214f84; background: #214f84; color: #fff; cursor: default; }
+.pagination-ellipsis { padding: 0 2px; color: #7b899b; }
+.pagination-status { margin: 0 4px; color: #526276; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .bank-pagination button:disabled { cursor: not-allowed; opacity: 0.5; }
 #bank-list {
   height: min(620px, 70vh);
@@ -443,6 +441,12 @@ main { max-width: 1060px; margin: auto; padding: 40px 24px 20px; }
 #bank-list::-webkit-scrollbar { width: 12px; }
 #bank-list::-webkit-scrollbar-track { border-radius: 8px; background: #edf2f7; }
 #bank-list::-webkit-scrollbar-thumb { border: 3px solid #edf2f7; border-radius: 8px; background: #9aaabd; }
+@media (max-width: 620px) {
+  .bank-pagination { gap: 5px; }
+  .bank-pagination .page-number, .bank-pagination .pagination-arrow { min-width: 31px; height: 32px; padding: 0 6px; }
+  .pagination-pages { gap: 2px; }
+  .pagination-status { flex-basis: 100%; order: 2; text-align: center; }
+}
 .import-question-text { margin: 9px 0; color: #31445c; font-size: 12px; line-height: 1.55; }
 .import-errors,
 .import-duplicate-note { margin: 8px 0; color: #b33c3c; font-size: 11px; }
