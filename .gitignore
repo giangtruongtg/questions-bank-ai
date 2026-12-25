@@ -21,3 +21,8 @@ Thumbs.db
 changes.txt
 update_bloom.mjs
 .offline-markdown-preview/
+
+# Auth service build & private keys
+auth-service/target/
+*.pem
+*.key
