@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Đăng nhập · Question Bank AI</title>
+  <link rel="stylesheet" href="login.css">
+</head>
+<body>
+  <main class="login-shell">
+    <section class="welcome-panel">
+      <div class="brand">
+        <span class="brand-mark">Q</span>
+        <span>Question Bank <b>AI</b></span>
+      </div>
+
+      <div class="welcome-copy">
+        <div class="welcome-tag">
+          <span></span> Không gian học thuật
+        </div>
+        <p class="eyebrow">NGÂN HÀNG CÂU HỎI THÔNG MINH</p>
+        <h1>Tri thức tốt<br><span>bắt đầu từ đây.</span></h1>
+        <p>Quản lý ngân hàng câu hỏi, tìm kiếm theo ngữ nghĩa
+          và chuẩn bị đề thi trong cùng một không gian.</p>
+      </div>
+
+      <div class="welcome-note">
+        <span class="note-mark">✳</span>
+        <p>Không gian làm việc chung cho<br>giảng viên và nhà trường.</p>
+      </div>
+    </section>
+
+    <section class="form-panel">
+      <div class="form-wrap">
+        <p class="eyebrow form-eyebrow">CHÀO MỪNG TRỞ LẠI</p>
+        <h2>Đăng nhập</h2>
+        <p class="intro">Nhập thông tin tài khoản do quản trị viên cấp.</p>
+
+        <form id="login-form">
+          <label for="username">Email hoặc tên đăng nhập</label>
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="8" r="3.4"/>
+              <path d="M5.5 19c.8-3.1 3.1-4.8 6.5-4.8s5.7 1.7 6.5 4.8"/>
+            </svg>
+            <input id="username" name="username" type="text"
+                   placeholder="Nhập tên đăng nhập" autocomplete="username">
+          </div>
+
+          <div class="password-heading">
+            <label for="password">Mật khẩu</label>
+          </div>
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5.5" y="10" width="13" height="10" rx="2"/>
+              <path d="M8.5 10V7.2a3.5 3.5 0 0 1 7 0V10"/>
+            </svg>
+            <input id="password" name="password" type="password"
+                   placeholder="Nhập mật khẩu" autocomplete="current-password">
+          </div>
+
+          <div class="form-options">
+            <label class="remember">
+              <input type="checkbox" name="remember">
+              <span>Ghi nhớ tài khoản</span>
+            </label>
+          </div>
+          <p id="login-error" role="alert" style="color:#b91c1c;font-size:14px;min-height:20px;margin:8px 0;"></p>
+          <button class="submit-button" type="submit">
+            Đăng nhập <span>→</span>
+          </button>
+        </form>
+
+        <p class="account-help">
+          Chưa có tài khoản? <span>Liên hệ quản trị viên</span>
+        </p>
+        <div class="security-note">Tài khoản được quản lý bởi nhà trường</div>
+      </div>
+
+      <footer>© 2026 Question Bank AI · Hệ thống nội bộ</footer>
+    </section>
+  </main>
+  <script src="auth-client.js"></script>
+  <script>
+    const form = document.getElementById("login-form");
+    const errEl = document.getElementById("login-error");
+    const btn = form.querySelector('button[type="submit"]');
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errEl.textContent = "";
+      btn.disabled = true;
+
+      const username = form.username.value.trim();
+      const password = form.password.value;
+      const remember = form.remember.checked;
+
+      try {
+        const data = await window.AuthClient.login(username, password, remember);
+        // Lưu thông tin hiển thị tối thiểu (KHÔNG lưu token vào localStorage)
+        sessionStorage.setItem("lms_user", JSON.stringify(data.user));
+        window.location.href = "index.html#dashboard";
+      } catch (err) {
+        errEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Question Bank</title>
-  <link rel="stylesheet" href="styles.css?v=exam-history-approved-v1">
+  <link rel="stylesheet" href="styles.css?v=search-limit-v6">
 </head>
 <body>
   <header class="topbar">
@@ -223,10 +223,10 @@
     <section id="search-panel" class="panel">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">SEMANTIC RETRIEVAL</p>
+          <p class="eyebrow">TÌM KIẾM NGỮ NGHĨA</p>
           <h2>Tìm câu hỏi theo ý nghĩa</h2>
           <p class="muted">
-            STS hiển thị độ tương đồng; thứ hạng STR kết hợp tương đồng với Bloom và CLO.
+            Độ tương đồng đo mức gần nghĩa. Thứ hạng kết hợp độ tương đồng với Bloom và CLO.
           </p>
         </div>
       </div>
@@ -244,14 +244,10 @@
             </select>
           </label>
           <label>Chương
-            <input name="chapter" list="search-chapter-options" maxlength="200"
-                   placeholder="Tất cả chương">
-            <datalist id="search-chapter-options"></datalist>
+            <select name="chapter" id="search-chapter-options"><option value="">Tất cả chương</option></select>
           </label>
           <label>CLO
-            <input name="clo" list="search-clo-options" maxlength="120"
-                   placeholder="Tất cả CLO">
-            <datalist id="search-clo-options"></datalist>
+            <select name="clo" id="search-clo-options"><option value="">Tất cả CLO</option></select>
           </label>
           <label>Bloom
             <select name="bloom">
@@ -283,23 +279,23 @@
     <section id="bank-panel" class="panel">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">QUESTION BANK</p>
-          <h2>Các câu hỏi gần đây</h2>
+          <p class="eyebrow">NGÂN HÀNG CÂU HỎI</p>
+          <h2>Danh sách câu hỏi</h2>
         </div>
         <button id="refresh-bank" class="secondary" type="button">Làm mới</button>
       </div>
+      <label class="bank-filter">Lọc theo môn học
+        <select id="bank-subject"><option value="">Tất cả môn</option></select>
+      </label>
+      <nav id="bank-pagination-top" class="bank-pagination" aria-label="Phân trang ngân hàng câu hỏi"></nav>
       <div id="bank-list" class="results"></div>
-      <div class="bank-pagination" aria-label="Phân trang ngân hàng câu hỏi">
-        <button id="bank-prev" class="secondary" type="button" disabled>← Trang trước</button>
-        <span id="bank-page-status" aria-live="polite">Trang 1 / 1</span>
-        <button id="bank-next" class="secondary" type="button" disabled>Trang sau →</button>
-      </div>
+      <nav id="bank-pagination-bottom" class="bank-pagination" aria-label="Phân trang ngân hàng câu hỏi"></nav>
     </section>
 
     <section id="exam-panel" class="panel">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">EXAM GENERATOR</p>
+          <p class="eyebrow">TẠO ĐỀ THI</p>
           <h2>Sinh đề thi</h2>
           <p class="muted">
             Tạo đợt theo ma trận, sau đó sinh từng mã đề. Hệ thống ghép Bloom
@@ -309,6 +305,10 @@
         </div>
       </div>
 
+      <div class="quality-check">
+        <label><input id="exclude-templates" type="checkbox" checked> Bỏ qua câu theo khuôn “Về nội dung…”</label>
+        <p id="exam-quality-note" class="exam-help" aria-live="polite">Các câu theo khuôn cần được giảng viên rà soát trước khi dùng.</p>
+      </div>
       <div class="exam-grid exam-settings-grid">
         <label>Loại đề
           <select id="exam-question-mode">
@@ -327,7 +327,7 @@
           <select id="exam-session-select"><option value="">Không liên kết đợt</option><option value="__new__">Tạo đợt thi mới…</option></select>
         </label>
         <label>Ngày thi
-          <input id="exam-date" type="date">
+          <input id="exam-date" type="text" inputmode="numeric" placeholder="dd/mm/yyyy">
         </label>
         <label>Ca thi
           <input id="exam-shift" maxlength="40" placeholder="Ca 1">
@@ -336,7 +336,7 @@
           <input id="exam-session-name" maxlength="160" placeholder="Cuối kỳ học kỳ 1">
         </label>
         <label id="exam-session-start-wrap" class="hidden">Ngày bắt đầu đợt
-          <input id="exam-session-starts-on" type="date">
+          <input id="exam-session-starts-on" type="text" inputmode="numeric" placeholder="dd/mm/yyyy">
         </label>
         <label>Thời gian (phút)
           <input id="exam-duration" type="number" value="90" min="10" max="300">
@@ -469,6 +469,7 @@
       </div>
 
       <div class="exam-actions">
+        <p id="exam-live-summary" class="exam-live-summary" aria-live="polite"></p>
         <button id="create-exam-batch" class="primary" type="button">
           Kiểm tra kho và tạo đợt
         </button>
@@ -485,7 +486,7 @@
     <section id="exam-history-panel" class="panel exam-history-page">
       <div class="panel-heading history-page-heading">
         <div>
-          <p class="eyebrow">EXAM ARCHIVE</p>
+          <p class="eyebrow">KHO ĐỀ ĐÃ LƯU</p>
           <h2>Lịch sử mã đề</h2>
           <p class="muted">Tra cứu theo môn, năm học và đợt thi. Chọn mã đề để xem lại nội dung hoặc đáp án đã lưu.</p>
         </div>
@@ -528,6 +529,7 @@
     </div>
   </dialog>
 
-  <script src="app.js?v=exam-history-approved-v1"></script>
+  <script src="auth-client.js"></script>
+  <script src="app.js?v=search-limit-v6"></script>
 </body>
 </html>

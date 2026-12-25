@@ -267,6 +267,7 @@ class ExamCellLock(BaseModel):
 class ExamMatrixProposeRequest(BaseModel):
     subject: str = Field(min_length=1, max_length=120)
     question_type: QuestionType
+    exclude_templates: bool = True
     total: int = Field(ge=1, le=200)
     exam_total: int | None = Field(default=None, ge=1, le=220)
     chapters: dict[str, int] | None = None
@@ -343,6 +344,7 @@ class ExamQuestionPlan(BaseModel):
 
 class ExamBatchV2Create(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    exclude_templates: bool = True
 
     subject: str = Field(min_length=1, max_length=120)
     academic_year: str = Field(min_length=4, max_length=20)
