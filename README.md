@@ -54,6 +54,7 @@ Thiết kế này giả định mỗi trường có deployment riêng. Nếu sau
 - **Database:** PostgreSQL 16, pgvector
 - **Frontend:** HTML, CSS, JavaScript
 - **Triển khai:** Docker Compose
+- **Auth Service:** Java 21, Spring Boot, Spring Security, Nimbus JOSE+JWT (RS256)
 
 ## Cấu trúc dự án
 
@@ -172,7 +173,7 @@ Chế độ này dành cho trường đã có PostgreSQL/pgvector. Compose trư�
 
 `localhost` trong `DATABASE_URL` khi API chạy trong container sẽ trỏ về chính container API. URL-encode các ký tự đặc biệt trong username/password như `@`, `:`, `/`. Không để nguyên các giá trị mẫu như `USER`, `PASSWORD`, `HOST`, `DATABASE`; không commit hoặc chia sẻ `.env`.
 
-Compose của trường hiện bind giao diện/API vào loopback (`127.0.0.1`), nên chỉ máy chủ truy cập trực tiếp được. Để giảng viên truy cập qua mạng trường, đặt reverse proxy HTTPS có kiểm soát truy cập trước ứng dụng rồi cấu hình proxy tới cổng `5500`; ứng dụng hiện chưa có đăng nhập/phân quyền.
+Compose của trường hiện bind giao diện/API vào loopback (`127.0.0.1`), nên chỉ máy chủ truy cập trực tiếp được. Để giảng viên truy cập qua mạng trường, đặt reverse proxy HTTPS có kiểm soát truy cập trước ứng dụng rồi cấu hình proxy tới cổng `5500`;
 
 Để quay lại chế độ demo, dùng `docker-compose.yml` mặc định. Chế độ demo có database và volume riêng, độc lập với database trường.
 
@@ -216,36 +217,57 @@ python seed_questions.py
 
 Script tự khởi tạo schema/extension nếu cần, tiền xử lý nội dung, tạo embedding và ghi câu hỏi cùng metadata vào database. Câu đã tồn tại cùng nội dung và môn học sẽ được bỏ qua khi chạy lại. Lần đầu chạy cần Internet để tải model.
 
+## Xác thực & phân quyền (auth-service)
+
+Hệ thống tách riêng dịch vụ xác thực (`auth-service`, Java 21 / Spring Boot, cổng `8090`) khỏi API câu hỏi (`backend`, Python / FastAPI, cổng `8000`):
+
+- **Schema `auth`** do role `auth_user` sở hữu (lưu tài khoản, phân công học phần, refresh token hash SHA-256, audit log).
+- **Schema `public`** do backend Python quản lý câu hỏi & vector embedding.
+- **JWT `RS256`:** Java ký token và công bố public key tại `/.well-known/jwks.json`; Python chỉ verify qua `JWKS_URL`.
+
+### Khởi tạo lần đầu khi clone repo
+
+1. Sao chép `.env.example` thành `.env` và điền:
+   ```env
+   AUTH_DB_PASSWORD=mat_khau_rieng_cho_auth_user
+   SEED_ADMIN_PASSWORD=mat_khau_admin_ban_dau
+   ```
+2. Mở file `auth-service/db/init_auth.sql`, thay `CHANGE_ME_AUTH_PASSWORD` (khớp với `AUTH_DB_PASSWORD`) và `CHANGE_ME_QBANK_PASSWORD` bằng mật khẩu riêng, rồi chạy file SQL này trên database `questionbank`.
+3. Chạy `docker compose up -d --build` (demo) hoặc `docker compose -f docker-compose.school.yml up -d --build` (dùng PostgreSQL riêng).
+4. Đăng nhập tại `http://localhost:5500/login.html` bằng tài khoản `admin` (mật khẩu là `SEED_ADMIN_PASSWORD`). Sau khi đăng nhập thành công lần đầu, nên xóa hoặc để trống `SEED_ADMIN_PASSWORD` trong `.env`.
+
+> **Lưu ý:** Không commit file `.env`, các file khóa `*.pem`, `*.key` hoặc thư mục `auth-service/target/`.
+
 ## API chính
 
-| Endpoint                                         | Mô tả                                      |
-| ------------------------------------------------ | ------------------------------------------ |
-| `GET /api/health`                                | Trạng thái API                             |
-| `GET /api/subjects`                              | Liệt kê môn học                            |
-| `POST /api/subjects`                             | Tạo môn học                                |
-| `GET /api/questions`                             | Danh sách câu hỏi gần đây                  |
-| `POST /api/questions`                            | Tạo câu hỏi                                |
-| `POST /api/questions/import/preview`             | Xem trước và kiểm tra file Excel           |
-| `POST /api/questions/import/commit`              | Lưu các dòng đã chọn từ bản xem trước      |
-| `POST /api/questions/duplicates`                 | Kiểm tra câu gần trùng                     |
-| `POST /api/search`                               | Tìm kiếm ngữ nghĩa                         |
-| `GET /api/metadata`                              | Metadata hỗ trợ giao diện                  |
-| `GET /api/exams/policy?total=N`                  | Ngưỡng trùng theo tổng số câu              |
-| `POST /api/exams/matrix/propose`                 | Tự phân bổ ma trận Bloom × độ khó × chương |
-| `POST /api/exams/sessions`                       | Tạo đợt thi                                |
-| `POST /api/exams/batches`                        | Tạo ca thi và lưu ma trận                  |
-| `POST /api/exams/batches/{id}/variants`          | Sinh mã đề nháp                            |
-| `GET /api/exams/history`                         | Danh sách batch và mã đề cho cây lịch sử   |
-| `GET /api/exams/variants/{id}?include_answer_key=true` | Xem mã đề cùng đáp án tham khảo      |
-| `POST /api/exams/variants/{id}/release`          | Phát hành mã đề                            |
-| `POST /api/exams/variants/{id}/discard`          | Hủy bản nháp                               |
-| `POST /api/exams/subjects/{subject}/hard-unlock` | Mở khóa câu khó, có ghi lịch sử            |
+| Endpoint                                               | Mô tả                                      |
+| ------------------------------------------------------ | ------------------------------------------ |
+| `GET /api/health`                                      | Trạng thái API                             |
+| `GET /api/subjects`                                    | Liệt kê môn học                            |
+| `POST /api/subjects`                                   | Tạo môn học                                |
+| `GET /api/questions`                                   | Danh sách câu hỏi gần đây                  |
+| `POST /api/questions`                                  | Tạo câu hỏi                                |
+| `POST /api/questions/import/preview`                   | Xem trước và kiểm tra file Excel           |
+| `POST /api/questions/import/commit`                    | Lưu các dòng đã chọn từ bản xem trước      |
+| `POST /api/questions/duplicates`                       | Kiểm tra câu gần trùng                     |
+| `POST /api/search`                                     | Tìm kiếm ngữ nghĩa                         |
+| `GET /api/metadata`                                    | Metadata hỗ trợ giao diện                  |
+| `GET /api/exams/policy?total=N`                        | Ngưỡng trùng theo tổng số câu              |
+| `POST /api/exams/matrix/propose`                       | Tự phân bổ ma trận Bloom × độ khó × chương |
+| `POST /api/exams/sessions`                             | Tạo đợt thi                                |
+| `POST /api/exams/batches`                              | Tạo ca thi và lưu ma trận                  |
+| `POST /api/exams/batches/{id}/variants`                | Sinh mã đề nháp                            |
+| `GET /api/exams/history`                               | Danh sách batch và mã đề cho cây lịch sử   |
+| `GET /api/exams/variants/{id}?include_answer_key=true` | Xem mã đề cùng đáp án tham khảo            |
+| `POST /api/exams/variants/{id}/release`                | Phát hành mã đề                            |
+| `POST /api/exams/variants/{id}/discard`                | Hủy bản nháp                               |
+| `POST /api/exams/subjects/{subject}/hard-unlock`       | Mở khóa câu khó, có ghi lịch sử            |
 
 ## Giới hạn prototype
 
 - Nội dung đầu vào là văn bản, tối đa 20.000 ký tự ở tầng API.
 - Câu hỏi dài được lưu nguyên văn và có vector riêng cho từng đoạn. Câu cũ cần được cập nhật vector bằng lệnh `python scripts/backfill_embedding_chunks.py` trong container API; cho đến lúc đó chúng tiếp tục được tìm bằng vector gộp cũ.
-- Chưa hỗ trợ sửa/xóa câu hỏi, đăng nhập, phân quyền hoặc sinh câu hỏi bằng AI. API phát hành/mở khóa ghi tên người thao tác dạng văn bản, chưa xác thực danh tính.
+- Chưa hỗ trợ sửa/xóa câu hỏi, đang tích hợp dịch vụ đăng nhập/phân quyền auth-service (JWT RS256); các route API đang trong quá trình khóa dần theo role và học phần. API phát hành/mở khóa ghi tên người thao tác dạng văn bản, chưa xác thực danh tính.
 - Ngưỡng similarity và chính sách trùng cần được đánh giá lại trên dữ liệu thực tế trước khi áp dụng cho quy trình chính thức.
 
 ## Tài liệu
