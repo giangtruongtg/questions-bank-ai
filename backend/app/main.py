@@ -66,6 +66,7 @@ from app.schemas import (
     SubjectOut,
 )
 from app.text import clean_and_segment
+from app.auth_guard import AuthUser, assert_subject_access, get_current_user, require_roles
 
 def is_template_question(content: str) -> bool:
     normalized = " ".join((content or "").split()).casefold()
@@ -108,6 +109,7 @@ app = FastAPI(title="AI Question Bank API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -437,10 +439,16 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/metadata")
-def metadata(subject: str | None = None, db: Session = Depends(get_db)) -> dict[str, list[str]]:
+def metadata(
+    subject: str | None = None,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> dict[str, list[str]]:
     query = select(Question)
     if subject:
-        query = query.where(Question.subject == subject.strip())
+        normalized_subject = subject.strip()
+        assert_subject_access(db, user, normalized_subject)
+        query = query.where(Question.subject == normalized_subject)
     rows = db.scalars(query).all()
     return {
         "subjects": sorted({question.subject for question in rows}),
@@ -452,12 +460,19 @@ def metadata(subject: str | None = None, db: Session = Depends(get_db)) -> dict[
 
 
 @app.get("/api/subjects", response_model=list[SubjectOut])
-def list_subjects(db: Session = Depends(get_db)) -> list[Subject]:
+def list_subjects(
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> list[Subject]:
     return list(db.scalars(select(Subject).order_by(Subject.name)).all())
 
 
 @app.post("/api/subjects", response_model=SubjectOut, status_code=201)
-def create_subject(payload: SubjectCreate, db: Session = Depends(get_db)) -> Subject:
+def create_subject(
+    payload: SubjectCreate,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_roles("ADMIN")),
+) -> Subject:
     existing_code = db.get(Subject, payload.code)
     if existing_code:
         if existing_code.name.casefold() == payload.name.casefold():
@@ -480,10 +495,16 @@ def create_subject(payload: SubjectCreate, db: Session = Depends(get_db)) -> Sub
 
 
 @app.get("/api/quality/questions")
-def question_quality_summary(subject: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+def question_quality_summary(
+    subject: str | None = None,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
     query = select(Question.id, Question.content)
     if subject and subject.strip():
-        query = query.where(Question.subject == subject.strip())
+        normalized_subject = subject.strip()
+        assert_subject_access(db, user, normalized_subject)
+        query = query.where(Question.subject == normalized_subject)
     rows = db.execute(query).all()
     flagged = [row.id for row in rows if is_template_question(row.content)]
     return {"total": len(rows), "template_count": len(flagged), "question_ids": flagged}
@@ -495,11 +516,13 @@ def list_questions(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     query = select(Question)
     count_query = select(func.count(Question.id))
     if subject is not None and subject.strip():
         normalized_subject = subject.strip()
+        assert_subject_access(db, user, normalized_subject)
         query = query.where(Question.subject == normalized_subject)
         count_query = count_query.where(Question.subject == normalized_subject)
     total = db.scalar(count_query) or 0
@@ -524,7 +547,9 @@ def list_questions(
 def preview_question_import(
     request: QuestionImportPreviewRequest,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
+    assert_subject_access(db, user, request.subject.upper())
     if not request.file_name.lower().endswith(".xlsx"):
         raise AppError("INVALID_IMPORT_FILE", "Chỉ hỗ trợ file Excel .xlsx theo mẫu.", 422)
     if len(request.content_base64) > (MAX_IMPORT_BYTES * 4 // 3) + 8:
@@ -627,6 +652,7 @@ def preview_question_import(
 def commit_question_import(
     request: QuestionImportCommitRequest,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     _prune_import_previews()
     preview = _import_previews.get(request.preview_id)
@@ -637,6 +663,7 @@ def commit_question_import(
     if not selected.issubset(available):
         raise AppError("INVALID_IMPORT_SELECTION", "Có dòng được chọn không hợp lệ hoặc không có trong bản xem trước.", 422)
     subject = preview["subject"]
+    assert_subject_access(db, user, subject)
     if db.get(Subject, subject) is None:
         raise AppError("SUBJECT_NOT_FOUND", "Môn học không còn tồn tại trong danh mục.", 404)
 
@@ -667,7 +694,9 @@ def commit_question_import(
 def create_question(
     payload: QuestionCreate,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> Question:
+    assert_subject_access(db, user, payload.subject)
     if payload.based_on_id is not None:
         source = db.get(Question, payload.based_on_id)
         if source is None or source.subject != payload.subject:
@@ -703,7 +732,9 @@ def create_question(
 def check_duplicates(
     payload: DuplicateRequest,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> DuplicateOut:
+    assert_subject_access(db, user, payload.subject)
     cleaned = clean_and_segment(payload.content)
     vector, chunks = embed_with_chunks(cleaned)
     matches = score_matches(
@@ -736,7 +767,10 @@ def check_duplicates(
 def semantic_search(
     payload: SearchRequest,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> list[MatchOut]:
+    if payload.subject:
+        assert_subject_access(db, user, payload.subject)
     cleaned = clean_and_segment(payload.query)
     vector, chunks = embed_with_chunks(cleaned)
     filters = {
@@ -760,7 +794,10 @@ def semantic_search(
 
 
 @app.get("/api/exams/policy", response_model=ExamPolicyOut)
-def exam_policy(total: int = Query(ge=1, le=1000)) -> dict[str, Any]:
+def exam_policy(
+    total: int = Query(ge=1, le=1000),
+    user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
     ratio = Fraction(settings.min_difference_ratio)
     return {
         "total": total,
@@ -773,8 +810,13 @@ def exam_policy(total: int = Query(ge=1, le=1000)) -> dict[str, Any]:
 
 
 @app.post("/api/exams/sessions", status_code=201, response_model=ExamSessionOut)
-def create_exam_session(payload: ExamSessionCreate, db: Session = Depends(get_db)) -> ExamSession:
+def create_exam_session(
+    payload: ExamSessionCreate,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_roles("ADMIN", "HEAD")),
+) -> ExamSession:
     subject = payload.subject.strip().upper()
+    assert_subject_access(db, user, subject)
     if db.get(Subject, subject) is None:
         raise AppError("SUBJECT_NOT_FOUND", "Môn học chưa có trong ngân hàng câu hỏi.", 404)
     session = ExamSession(
@@ -793,8 +835,10 @@ def create_exam_session(payload: ExamSessionCreate, db: Session = Depends(get_db
 def list_exam_sessions(
     subject: str = Query(min_length=1, max_length=120),
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> list[ExamSession]:
     code = subject.strip().upper()
+    assert_subject_access(db, user, code)
     return list(db.scalars(
         select(ExamSession).where(ExamSession.subject == code)
         .order_by(ExamSession.starts_on.desc(), ExamSession.id.desc())
@@ -865,8 +909,10 @@ def _batch_has_hard_questions(batch: ExamBatch) -> bool:
 def propose_exam_matrix(
     payload: ExamMatrixProposeRequest,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     subject = payload.subject.strip().upper()
+    assert_subject_access(db, user, subject)
     if db.get(Subject, subject) is None:
         raise AppError("SUBJECT_NOT_FOUND", "Môn học chưa có trong ngân hàng câu hỏi.", 404)
 
@@ -1535,7 +1581,9 @@ def _create_v2_exam_variant(batch: ExamBatch, db: Session) -> dict[str, Any]:
 def create_exam_batch(
     payload: ExamBatchCreate | ExamBatchV2Create,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
+    assert_subject_access(db, user, payload.subject.strip().upper())
     if isinstance(payload, ExamBatchV2Create):
         return _create_v2_exam_batch(payload, db)
     subject = payload.subject.strip().upper()
@@ -1706,11 +1754,15 @@ def _upgrade_legacy_exam_batch(batch: ExamBatch, db: Session) -> None:
 
 
 @app.post("/api/exams/batches/{batch_id}/variants", status_code=201)
-def create_exam_variant(batch_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_exam_variant(
+    batch_id: str,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
     batch = db.scalar(select(ExamBatch).where(ExamBatch.id == batch_id).with_for_update())
     if batch is None:
         raise AppError("EXAM_BATCH_NOT_FOUND", "Không tìm thấy đợt đề.", 404)
-
+    assert_subject_access(db, user, batch.subject)
     batch_policy = _exam_policy(batch)
     has_hard_questions = _batch_has_hard_questions(batch)
     cooldown = batch_policy["hard_cooldown_sessions"]
@@ -1930,6 +1982,7 @@ def release_exam_variant(
     variant_id: int,
     payload: ExamReleaseRequest,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_roles("ADMIN", "HEAD")),
 ) -> dict[str, Any]:
     variant = db.scalar(select(ExamVariant).where(ExamVariant.id == variant_id).with_for_update())
     if variant is None:
@@ -1939,6 +1992,7 @@ def release_exam_variant(
     batch = db.get(ExamBatch, variant.batch_id)
     if batch is None:
         raise AppError("EXAM_BATCH_NOT_FOUND", "Không tìm thấy đợt đề.", 404)
+    assert_subject_access(db, user, batch.subject)
     policy = _exam_policy(batch)
     _lock_exam_subject(db, batch.subject)
     own = _snapshot_keys_and_tiers(variant.question_snapshot, db)
@@ -2086,16 +2140,23 @@ def release_exam_variant(
 
     variant.status = "RELEASED"
     variant.released_at = datetime.now(timezone.utc)
-    variant.released_by = payload.released_by
+    variant.released_by = user.username
     db.commit()
     return {"variant_id": variant.id, "status": variant.status, "released_at": variant.released_at}
 
 
 @app.post("/api/exams/variants/{variant_id}/discard")
-def discard_exam_variant(variant_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def discard_exam_variant(
+    variant_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
     variant = db.scalar(select(ExamVariant).where(ExamVariant.id == variant_id).with_for_update())
     if variant is None:
         raise AppError("EXAM_VARIANT_NOT_FOUND", "Không tìm thấy mã đề.", 404)
+    batch = db.get(ExamBatch, variant.batch_id)
+    if batch is not None:
+        assert_subject_access(db, user, batch.subject)
     if variant.status != "DRAFT":
         raise AppError("EXAM_VARIANT_STATE_INVALID", "Chỉ có thể hủy mã đề đang ở trạng thái nháp.", 409)
     variant.status = "DISCARDED"
@@ -2109,8 +2170,10 @@ def unlock_hard_question_bank(
     subject: str,
     payload: HardUnlockRequest,
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_roles("ADMIN", "HEAD")),
 ) -> dict[str, Any]:
     code = subject.strip().upper()
+    assert_subject_access(db, user, code)
     if payload.confirm_subject.strip().upper() != code:
         raise AppError(
             "EXAM_UNLOCK_CONFIRMATION_REQUIRED",
@@ -2123,7 +2186,7 @@ def unlock_hard_question_bank(
         subject=code,
         scope="HARD",
         reason=payload.reason.strip(),
-        performed_by=payload.performed_by.strip(),
+        performed_by=user.username,
     )
     db.add(row)
     db.commit()
@@ -2139,8 +2202,13 @@ def unlock_hard_question_bank(
 
 
 @app.get("/api/exams/subjects/{subject}/hard-unlocks")
-def list_hard_unlocks(subject: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_hard_unlocks(
+    subject: str,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> list[dict[str, Any]]:
     code = subject.strip().upper()
+    assert_subject_access(db, user, code)
     return [
         {
             "id": row.id,
@@ -2157,10 +2225,15 @@ def list_hard_unlocks(subject: str, db: Session = Depends(get_db)) -> list[dict[
 
 
 @app.get("/api/exams/batches/{batch_id}")
-def get_exam_batch(batch_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_exam_batch(
+    batch_id: str,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
     batch = db.get(ExamBatch, batch_id)
     if batch is None:
         raise AppError("EXAM_BATCH_NOT_FOUND", "Không tìm thấy đợt đề.", 404)
+    assert_subject_access(db, user, batch.subject)
     variants = list(db.scalars(select(ExamVariant).where(
         ExamVariant.batch_id == batch.id
     ).order_by(ExamVariant.code)).all())
@@ -2184,7 +2257,10 @@ def get_exam_batch(batch_id: str, db: Session = Depends(get_db)) -> dict[str, An
 
 
 @app.get("/api/exams/history")
-def get_exam_history(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def get_exam_history(
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> list[dict[str, Any]]:
     batches = db.execute(select(
         ExamBatch.id.label("batch_id"),
         ExamBatch.subject,
@@ -2246,6 +2322,7 @@ def get_exam_variant(
     variant_id: int,
     include_answer_key: bool = Query(default=False),
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     variant = db.get(ExamVariant, variant_id)
     if variant is None:
@@ -2253,6 +2330,7 @@ def get_exam_variant(
     batch = db.get(ExamBatch, variant.batch_id)
     if batch is None:
         raise AppError("EXAM_BATCH_NOT_FOUND", "Không tìm thấy đợt đề.", 404)
+    assert_subject_access(db, user, batch.subject)
     session = db.get(ExamSession, batch.session_id) if batch.session_id else None
     subject = db.get(Subject, batch.subject)
     items = sorted(variant.question_snapshot, key=lambda item: item.get("number", 0))
@@ -2294,7 +2372,10 @@ def get_exam_variant(
 
 # Read-only dashboard aggregates for the workspace overview.
 @app.get("/api/dashboard/overview")
-def dashboard_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
+def dashboard_overview(
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
     subject_rows = db.execute(
         select(Subject.code, Subject.name, func.count(Question.id))
         .outerjoin(Question, Question.subject == Subject.code)
@@ -2345,6 +2426,7 @@ def dashboard_review(
     kind: str = Query(..., pattern="^(missing|grouped)$"),
     page: int = Query(1, ge=1),
     db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     correct_option = Question.options.any(QuestionOption.is_correct.is_(True))
     missing = (
@@ -2368,8 +2450,13 @@ def dashboard_review(
 
 
 @app.get("/api/dashboard/questions/{question_id}")
-def dashboard_question_detail(question_id: int, db: Session = Depends(get_db)) -> QuestionOut:
+def dashboard_question_detail(
+    question_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(get_current_user),
+) -> QuestionOut:
     question = db.get(Question, question_id)
     if question is None:
         raise AppError("QUESTION_NOT_FOUND", "Không tìm thấy câu hỏi.", 404)
+    assert_subject_access(db, user, question.subject)
     return QuestionOut.model_validate(question)
